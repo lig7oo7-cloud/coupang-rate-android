@@ -58,6 +58,11 @@ class Store(context: Context) {
         get() = prefs.getInt(K_OY, 240)
         set(v) = prefs.edit().putInt(K_OY, v).apply()
 
+    /** [앱 종료]로 멈춘 상태. 앱을 다시 열면 풀린다. 접근성 설정은 건드리지 않는다. */
+    var paused: Boolean
+        get() = prefs.getBoolean(K_PAUSED, false)
+        set(v) = prefs.edit().putBoolean(K_PAUSED, v).apply()
+
     var learning: Boolean
         get() = prefs.getBoolean(K_LEARN, false)
         set(v) = prefs.edit().putBoolean(K_LEARN, v).apply()
@@ -121,6 +126,7 @@ class Store(context: Context) {
         const val K_OY = "overlay_y"
         const val K_LEARN = "learning"
         const val K_EVENTS = "events"
+        const val K_PAUSED = "paused"
 
         /** 짐작한 기본값. 설정에서 설치된 앱 중 고를 수 있다. */
         const val DEFAULT_PACKAGE = "com.coupang.mobile.eats.courier"

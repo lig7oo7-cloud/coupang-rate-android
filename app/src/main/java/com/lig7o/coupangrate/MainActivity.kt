@@ -19,6 +19,7 @@ class MainActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeListe
     private lateinit var detailText: TextView
     private lateinit var todayText: TextView
     private lateinit var stepsBox: LinearLayout
+    private lateinit var stateText: TextView
     private lateinit var learnText: TextView
     private lateinit var learnBtn: android.widget.Button
 
@@ -28,6 +29,8 @@ class MainActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeListe
         Apps.guessTargetOnce(this, store)
         val col = Ui.page(this)
 
+        stateText = Ui.text(this, "", 20f, bold = true)
+        col.addView(stateText)
         col.addView(Ui.text(this, "쿠팡 수락률", 22f, bold = true, color = Ui.GRAY))
         rateText = Ui.text(this, "", 56f, bold = true, color = Ui.GREEN)
         col.addView(rateText)
@@ -110,11 +113,25 @@ class MainActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeListe
         col.addView(Ui.button(this, "설정 (쿠팡 앱 고르기 · 글자 맞추기)", Ui.GRAY, 18f) {
             startActivity(Intent(this, SettingsActivity::class.java))
         })
+        col.addView(Ui.gap(this, 24f))
+        col.addView(Ui.button(this, "앱 종료", Ui.RED, 24f) { exitApp() })
+        col.addView(Ui.text(this,
+            "종료하면 세기를 멈추고 떠 있는 표시를 숨깁니다. 센 기록은 그대로 남아요. " +
+                "앱 아이콘을 다시 누르면 저절로 다시 셉니다.", 16f, color = Ui.GRAY))
         col.addView(Ui.gap(this, 30f))
+    }
+
+    /** 접근성 설정은 그대로 두고, 세기만 멈추고 표시를 숨긴 뒤 화면을 닫는다. */
+    private fun exitApp() {
+        store.paused = true
+        toast("종료했어요. 다시 쓰려면 앱 아이콘을 누르세요")
+        finishAndRemoveTask()
     }
 
     override fun onResume() {
         super.onResume()
+        // 앱을 열면 자동으로 다시 시작한다.
+        if (store.paused) store.paused = false
         store.prefs.registerOnSharedPreferenceChangeListener(this)
         refresh()
     }
@@ -127,6 +144,13 @@ class MainActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeListe
     override fun onSharedPreferenceChanged(p: SharedPreferences?, key: String?) = refresh()
 
     private fun refresh() {
+        stateText.text = when {
+            store.paused -> "⏸ 멈춤"
+            !Ui.accessibilityEnabled(this) -> "⚠ 자동 세기 꺼짐 (아래 '자동으로 세기 준비' 보기)"
+            !store.autoCount -> "⏸ 자동 세기 꺼둠 (직접 누르기만)"
+            else -> "● 세는 중"
+        }
+        stateText.setTextColor(if (stateText.text.startsWith("●")) Ui.GREEN else Ui.RED)
         val r = store.result()
         rateText.text = "${Store.pct(r.rate)}%"
         val lines = mutableListOf<String>()

@@ -27,6 +27,7 @@ class Overlay(private val ctx: Context, private val store: Store) {
     private var root: LinearLayout? = null
     private lateinit var label: TextView
     private lateinit var undoBtn: TextView
+    private lateinit var closeBtn: TextView
     private lateinit var params: WindowManager.LayoutParams
     private var flashing = false
     private val bg = GradientDrawable().apply { cornerRadius = dp(24f) }
@@ -49,6 +50,16 @@ class Overlay(private val ctx: Context, private val store: Store) {
             contentDescription = "되돌리기"
             setOnClickListener { undo() }
         }
+        // 실수 방지: 짧게 누르면 안내만, 길게 누르면 종료(세기 멈춤 + 표시 숨김).
+        closeBtn = TextView(ctx).apply {
+            text = "✕"
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+            setPadding(dp(14f).toInt(), 0, dp(4f).toInt(), 0)
+            contentDescription = "종료 (길게 누르기)"
+            setOnClickListener { message("✕ 길게 누르면 종료", Color.argb(235, 90, 90, 90)) }
+            setOnLongClickListener { store.paused = true; true }
+        }
         val pad = dp(10f).toInt()
         val layout = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -57,6 +68,7 @@ class Overlay(private val ctx: Context, private val store: Store) {
             setPadding(pad + pad / 2, pad, pad + pad / 2, pad)
             addView(label)
             addView(undoBtn)
+            addView(closeBtn)
         }
         params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -94,6 +106,7 @@ class Overlay(private val ctx: Context, private val store: Store) {
         label.text = if (compact) "${Store.pct(r.rate)}%" else Store.summary(r)
         label.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (compact) 16f else 15f)
         undoBtn.visibility = if (compact) View.GONE else View.VISIBLE
+        closeBtn.visibility = if (compact) View.GONE else View.VISIBLE
         bg.setColor(Color.argb(215, 30, 30, 30))
         root?.alpha = 1f
     }
@@ -111,11 +124,18 @@ class Overlay(private val ctx: Context, private val store: Store) {
 
     private fun undo() {
         val e = store.undo()
+        message(
+            if (e == null) "지울 것 없음" else "되돌림 (${if (e.accept) "수락" else "거절"} 1건 지움)",
+            Color.argb(235, 60, 90, 180),
+        )
+    }
+
+    private fun message(text: String, color: Int) {
         handler.removeCallbacksAndMessages(null)
         flashing = true
-        label.text = if (e == null) "지울 것 없음" else "되돌림 (${if (e.accept) "수락" else "거절"} 1건 지움)"
+        label.text = text
         label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-        bg.setColor(Color.argb(235, 60, 90, 180))
+        bg.setColor(color)
         handler.postDelayed({ flashing = false; refresh() }, 1500)
     }
 

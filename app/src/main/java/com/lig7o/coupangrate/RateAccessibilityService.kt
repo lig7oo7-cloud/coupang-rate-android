@@ -30,7 +30,11 @@ class RateAccessibilityService : AccessibilityService(),
         overlay = Overlay(this, store)
         buildTracker()
         store.prefs.registerOnSharedPreferenceChangeListener(this)
-        if (store.overlayOn) overlay.show()
+        updateOverlay()
+    }
+
+    private fun updateOverlay() {
+        if (store.overlayOn && !store.paused) overlay.show() else overlay.hide()
     }
 
     private fun buildTracker() {
@@ -45,7 +49,7 @@ class RateAccessibilityService : AccessibilityService(),
     private fun onResult(r: OfferTracker.Result) {
         val accept = r == OfferTracker.Result.ACCEPT
         if (store.learning) LearnLog.note(this, "자동으로 셈: ${if (accept) "수락" else "거절"}")
-        if (!store.autoCount) return
+        if (!store.autoCount || store.paused) return
         store.add(accept, auto = true)
         overlay.flash(accept)
     }
@@ -60,6 +64,7 @@ class RateAccessibilityService : AccessibilityService(),
         event ?: return
         val pkg = event.packageName?.toString() ?: return
         if (pkg == packageName) return
+        if (store.paused) return
         val target = isTarget(pkg)
         val learn = shouldLearn(pkg)
         if (!target && !learn) return
@@ -119,7 +124,14 @@ class RateAccessibilityService : AccessibilityService(),
     override fun onSharedPreferenceChanged(prefs: SharedPreferences?, key: String?) {
         when (key) {
             Store.K_OFFER_KW, Store.K_ACCEPT_KW, Store.K_REJECT_KW, Store.K_PACKAGE -> buildTracker()
-            Store.K_OVERLAY -> if (store.overlayOn) overlay.show() else overlay.hide()
+            Store.K_OVERLAY, Store.K_PAUSED -> {
+                if (store.paused) {
+                    handler.removeCallbacks(screenTask)
+                    pendingScreenPkg = null
+                    buildTracker() // 반쯤 본 콜 상태를 버린다
+                }
+                updateOverlay()
+            }
             Store.K_EVENTS, Store.K_LW_ACCEPTED, Store.K_LW_RATE, Store.K_COMPACT -> overlay.refresh()
         }
     }
