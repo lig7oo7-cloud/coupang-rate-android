@@ -1,0 +1,195 @@
+package com.lig7o.coupangrate
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.Intent
+import android.content.SharedPreferences
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.provider.Settings
+import android.widget.CheckBox
+import android.widget.LinearLayout
+import android.widget.TextView
+import android.widget.Toast
+
+class MainActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeListener {
+    private lateinit var store: Store
+    private lateinit var rateText: TextView
+    private lateinit var detailText: TextView
+    private lateinit var todayText: TextView
+    private lateinit var stepsBox: LinearLayout
+    private lateinit var learnText: TextView
+    private lateinit var learnBtn: android.widget.Button
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        store = Store(this)
+        Apps.guessTargetOnce(this, store)
+        val col = Ui.page(this)
+
+        col.addView(Ui.text(this, "쿠팡 수락률", 22f, bold = true, color = Ui.GRAY))
+        rateText = Ui.text(this, "", 56f, bold = true, color = Ui.GREEN)
+        col.addView(rateText)
+        detailText = Ui.text(this, "", 20f)
+        col.addView(detailText)
+        todayText = Ui.text(this, "", 20f, bold = true)
+        col.addView(todayText)
+        col.addView(Ui.gap(this))
+
+        col.addView(Ui.row(this,
+            Ui.button(this, "수락 +1", Ui.GREEN, 24f) { store.add(true, auto = false) },
+            Ui.button(this, "거절 +1", Ui.RED, 24f) { store.add(false, auto = false) },
+        ))
+        col.addView(Ui.gap(this, 10f))
+        col.addView(Ui.button(this, "↶ 되돌리기 (마지막 1건 지우기)", Ui.GRAY, 20f) {
+            val e = store.undo()
+            toast(if (e == null) "지울 것이 없어요" else "${if (e.accept) "수락" else "거절"} 1건을 지웠어요")
+        })
+
+        // 지난주 기준
+        col.addView(Ui.gap(this, 24f))
+        val base = Ui.card(this)
+        base.addView(Ui.text(this, "지난주 기록", 22f, bold = true))
+        base.addView(Ui.text(this, "지난주 수락 건수", 18f))
+        val lwAcc = Ui.number(this, store.lastWeekAccepted.toString(), decimal = false)
+        base.addView(lwAcc)
+        base.addView(Ui.text(this, "지난주 수락률 (%)", 18f))
+        val lwRate = Ui.number(this, Store.pct(store.lastWeekRate), decimal = true)
+        base.addView(lwRate)
+        base.addView(Ui.button(this, "저장", Ui.BLUE) {
+            val a = lwAcc.text.toString().trim().toIntOrNull()
+            val r = lwRate.text.toString().trim().replace(',', '.').toDoubleOrNull()
+            if (a == null || a < 0 || r == null || r <= 0 || r > 100) {
+                toast("숫자를 다시 확인해 주세요 (수락률은 1~100)")
+            } else {
+                store.lastWeekAccepted = a
+                store.lastWeekRate = r
+                toast("저장했어요")
+            }
+        })
+        base.addView(Ui.gap(this, 8f))
+        base.addView(Ui.button(this, "새 주 시작 (센 것 모두 지우기)", Ui.GRAY, 18f) {
+            AlertDialog.Builder(this)
+                .setMessage("지금까지 센 수락·거절을 모두 지울까요?\n(지난주 기록은 그대로 둡니다)")
+                .setPositiveButton("지우기") { _, _ -> store.resetCounts(); toast("모두 지웠어요") }
+                .setNegativeButton("취소", null)
+                .show()
+        })
+        col.addView(base)
+
+        // 자동으로 세기 준비
+        col.addView(Ui.gap(this, 24f))
+        stepsBox = Ui.card(this, 0xFFFFF8E1.toInt())
+        col.addView(stepsBox)
+
+        // 화면 배우기
+        col.addView(Ui.gap(this, 24f))
+        val learn = Ui.card(this)
+        learn.addView(Ui.text(this, "화면 배우기", 22f, bold = true))
+        learn.addView(Ui.text(this,
+            "켜 두고 쿠팡 앱으로 콜을 몇 번 받으면, 화면에 나온 글자와 누른 버튼 글자가 기록됩니다. " +
+                "[기록 보내기]로 보내 주시면 자동 세기를 더 정확하게 맞춥니다.", 17f))
+        learnText = Ui.text(this, "", 17f, color = Ui.GRAY)
+        learn.addView(learnText)
+        learnBtn = Ui.button(this, "", Ui.BLUE) { store.learning = !store.learning }
+        learn.addView(learnBtn)
+        learn.addView(Ui.gap(this, 8f))
+        learn.addView(Ui.row(this,
+            Ui.button(this, "기록 보내기", Ui.GREEN, 18f) {
+                val i = LearnLog.shareIntent(this)
+                if (i == null) toast("아직 기록이 없어요") else startActivity(i)
+            },
+            Ui.button(this, "기록 지우기", Ui.GRAY, 18f) {
+                LearnLog.clear(this); toast("기록을 지웠어요"); refresh()
+            },
+        ))
+        col.addView(learn)
+
+        col.addView(Ui.gap(this, 24f))
+        col.addView(Ui.button(this, "설정 (쿠팡 앱 고르기 · 글자 맞추기)", Ui.GRAY, 18f) {
+            startActivity(Intent(this, SettingsActivity::class.java))
+        })
+        col.addView(Ui.gap(this, 30f))
+    }
+
+    override fun onResume() {
+        super.onResume()
+        store.prefs.registerOnSharedPreferenceChangeListener(this)
+        refresh()
+    }
+
+    override fun onPause() {
+        store.prefs.unregisterOnSharedPreferenceChangeListener(this)
+        super.onPause()
+    }
+
+    override fun onSharedPreferenceChanged(p: SharedPreferences?, key: String?) = refresh()
+
+    private fun refresh() {
+        val r = store.result()
+        rateText.text = "${Store.pct(r.rate)}%"
+        val lines = mutableListOf<String>()
+        if (r.acceptsToNextPercent != null) lines += "수락 ${r.acceptsToNextPercent}건 더 → ${r.nextTarget}%"
+        if (r.rejectsToDropPercent != null) lines += "거절 ${r.rejectsToDropPercent}건 → ${r.dropTarget}%로 내려감"
+        lines += "한 번 수락하면 ${signed(r.ifAccept)}, 거절하면 ${signed(r.ifReject)}"
+        detailText.text = lines.joinToString("\n")
+        val (ta, tr) = store.todayCounts()
+        val ev = store.events()
+        todayText.text = "오늘: 수락 ${ta}건 · 거절 ${tr}건\n" +
+            "이번 주 합계: 수락 ${ev.count { it.accept }}건 · 거절 ${ev.count { !it.accept }}건"
+
+        learnBtn.text = if (store.learning) "배우기 끄기" else "배우기 켜기"
+        val kb = LearnLog.size(this) / 1024
+        learnText.text = (if (store.learning) "● 지금 기록하는 중" else "○ 꺼져 있음") + " · 기록 ${kb}KB"
+        buildSteps()
+    }
+
+    private fun signed(v: Double) = (if (v >= 0) "+" else "") + String.format(java.util.Locale.US, "%.2f", v) + "%p"
+
+    private fun buildSteps() {
+        val s = stepsBox
+        s.removeAllViews()
+        s.addView(Ui.text(this, "자동으로 세기 준비", 22f, bold = true))
+        val on = Ui.accessibilityEnabled(this)
+        if (on) {
+            s.addView(Ui.text(this, "✅ 자동 세기가 켜져 있어요.\n쿠팡 앱 위에 작은 수락률 표시가 떠요.", 19f, color = Ui.GREEN))
+        } else {
+            s.addView(Ui.text(this,
+                "아래 순서대로 한 번만 해 주세요.\n\n" +
+                    "1단계. [접근성 열기]를 누르세요.\n" +
+                    "2단계. '설치된 앱' → '수락률 자동계산'을 누르고 스위치를 켜세요.\n" +
+                    "3단계. '허용'을 누르세요.", 19f))
+            s.addView(Ui.button(this, "접근성 열기", Ui.BLUE) {
+                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            })
+            if (Build.VERSION.SDK_INT >= 33) {
+                s.addView(Ui.gap(this, 8f))
+                s.addView(Ui.text(this,
+                    "스위치가 회색으로 눌리지 않으면 ('제한된 설정'):\n" +
+                        "[앱 정보 열기] → 오른쪽 위 ⋮ 점 세 개 → '제한된 설정 허용' → 다시 1단계부터.", 17f, color = Ui.RED))
+                s.addView(Ui.button(this, "앱 정보 열기", Ui.GRAY, 18f) {
+                    startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.parse("package:$packageName")))
+                })
+            }
+        }
+        s.addView(Ui.gap(this, 8f))
+        s.addView(CheckBox(this).apply {
+            text = "쿠팡 화면 위에 수락률 띄우기"
+            textSize = 19f
+            isChecked = store.overlayOn
+            setOnCheckedChangeListener { _, c -> store.overlayOn = c }
+        })
+        s.addView(CheckBox(this).apply {
+            text = "수락·거절 자동으로 세기"
+            textSize = 19f
+            isChecked = store.autoCount
+            setOnCheckedChangeListener { _, c -> store.autoCount = c }
+        })
+        s.addView(Ui.text(this,
+            "떠 있는 표시: 끌어서 옮기고, 한 번 누르면 작게/크게, ↶ 누르면 마지막 1건 되돌리기.", 16f, color = Ui.GRAY))
+    }
+
+    private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_SHORT).show()
+}

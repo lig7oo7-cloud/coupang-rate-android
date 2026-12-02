@@ -1,0 +1,149 @@
+package com.lig7o.coupangrate
+
+import android.content.Context
+import android.content.SharedPreferences
+import com.lig7o.coupangrate.core.RateResult
+import com.lig7o.coupangrate.core.compute
+import java.util.Calendar
+import java.util.Locale
+
+/** 모든 값을 SharedPreferences 에 저장한다. 폰을 껐다 켜도 남는다. */
+class Store(context: Context) {
+    val prefs: SharedPreferences =
+        context.applicationContext.getSharedPreferences("rate", Context.MODE_PRIVATE)
+
+    data class Event(val timeMs: Long, val accept: Boolean, val auto: Boolean)
+
+    var lastWeekAccepted: Int
+        get() = prefs.getInt(K_LW_ACCEPTED, 189)
+        set(v) = prefs.edit().putInt(K_LW_ACCEPTED, v).apply()
+
+    var lastWeekRate: Double
+        get() = prefs.getFloat(K_LW_RATE, 75f).toDouble()
+        set(v) = prefs.edit().putFloat(K_LW_RATE, v.toFloat()).apply()
+
+    var targetPackage: String
+        get() = prefs.getString(K_PACKAGE, DEFAULT_PACKAGE) ?: DEFAULT_PACKAGE
+        set(v) = prefs.edit().putString(K_PACKAGE, v.trim()).apply()
+
+    var offerKeywords: String
+        get() = prefs.getString(K_OFFER_KW, DEFAULT_OFFER_KW) ?: DEFAULT_OFFER_KW
+        set(v) = prefs.edit().putString(K_OFFER_KW, v).apply()
+
+    var acceptKeywords: String
+        get() = prefs.getString(K_ACCEPT_KW, DEFAULT_ACCEPT_KW) ?: DEFAULT_ACCEPT_KW
+        set(v) = prefs.edit().putString(K_ACCEPT_KW, v).apply()
+
+    var rejectKeywords: String
+        get() = prefs.getString(K_REJECT_KW, DEFAULT_REJECT_KW) ?: DEFAULT_REJECT_KW
+        set(v) = prefs.edit().putString(K_REJECT_KW, v).apply()
+
+    var autoCount: Boolean
+        get() = prefs.getBoolean(K_AUTO, true)
+        set(v) = prefs.edit().putBoolean(K_AUTO, v).apply()
+
+    var overlayOn: Boolean
+        get() = prefs.getBoolean(K_OVERLAY, true)
+        set(v) = prefs.edit().putBoolean(K_OVERLAY, v).apply()
+
+    var overlayCompact: Boolean
+        get() = prefs.getBoolean(K_COMPACT, false)
+        set(v) = prefs.edit().putBoolean(K_COMPACT, v).apply()
+
+    var overlayX: Int
+        get() = prefs.getInt(K_OX, 24)
+        set(v) = prefs.edit().putInt(K_OX, v).apply()
+
+    var overlayY: Int
+        get() = prefs.getInt(K_OY, 240)
+        set(v) = prefs.edit().putInt(K_OY, v).apply()
+
+    var learning: Boolean
+        get() = prefs.getBoolean(K_LEARN, false)
+        set(v) = prefs.edit().putBoolean(K_LEARN, v).apply()
+
+    /** 지난주 기준 이후 세어진 수락·거절 기록. 한 줄 = "시각,A|R,auto|hand" */
+    fun events(): List<Event> =
+        (prefs.getString(K_EVENTS, "") ?: "").lineSequence().mapNotNull { line ->
+            val p = line.split(',')
+            if (p.size < 2) return@mapNotNull null
+            val t = p[0].toLongOrNull() ?: return@mapNotNull null
+            Event(t, p[1] == "A", p.getOrNull(2) == "auto")
+        }.toList()
+
+    private fun saveEvents(list: List<Event>) {
+        val s = list.joinToString("\n") {
+            "${it.timeMs},${if (it.accept) "A" else "R"},${if (it.auto) "auto" else "hand"}"
+        }
+        prefs.edit().putString(K_EVENTS, s).apply()
+    }
+
+    fun add(accept: Boolean, auto: Boolean, timeMs: Long = System.currentTimeMillis()) {
+        saveEvents(events() + Event(timeMs, accept, auto))
+    }
+
+    /** 마지막 한 건을 지운다. 지운 것이 있으면 true. */
+    fun undo(): Event? {
+        val list = events()
+        if (list.isEmpty()) return null
+        saveEvents(list.dropLast(1))
+        return list.last()
+    }
+
+    fun resetCounts() = saveEvents(emptyList())
+
+    fun result(): RateResult {
+        val ev = events()
+        return compute(lastWeekAccepted, lastWeekRate, ev.count { it.accept }, ev.count { !it.accept })
+    }
+
+    fun todayCounts(now: Long = System.currentTimeMillis()): Pair<Int, Int> {
+        val cal = Calendar.getInstance().apply {
+            timeInMillis = now
+            set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+        }
+        val today = events().filter { it.timeMs >= cal.timeInMillis }
+        return today.count { it.accept } to today.count { !it.accept }
+    }
+
+    companion object {
+        const val K_LW_ACCEPTED = "lw_accepted"
+        const val K_LW_RATE = "lw_rate"
+        const val K_PACKAGE = "target_package"
+        const val K_OFFER_KW = "kw_offer"
+        const val K_ACCEPT_KW = "kw_accept"
+        const val K_REJECT_KW = "kw_reject"
+        const val K_AUTO = "auto_count"
+        const val K_OVERLAY = "overlay_on"
+        const val K_COMPACT = "overlay_compact"
+        const val K_OX = "overlay_x"
+        const val K_OY = "overlay_y"
+        const val K_LEARN = "learning"
+        const val K_EVENTS = "events"
+
+        /** 짐작한 기본값. 설정에서 설치된 앱 중 고를 수 있다. */
+        const val DEFAULT_PACKAGE = "com.coupang.mobile.eats.courier"
+        const val DEFAULT_OFFER_KW = "배달 요청, 새로운 주문, km, 원"
+        const val DEFAULT_ACCEPT_KW = "수락"
+        const val DEFAULT_REJECT_KW = "거절"
+
+        fun splitKeywords(s: String): List<String> =
+            s.split(',', '\n').map { it.trim() }.filter { it.isNotEmpty() }
+
+        fun pct(v: Double): String {
+            val s = String.format(Locale.US, "%.1f", v)
+            return if (s.endsWith(".0")) s.dropLast(2) else s
+        }
+
+        /** 예: "수락률 75.3% · +3건→76% · 거절2→74%" */
+        fun summary(r: RateResult): String {
+            val parts = mutableListOf("수락률 ${pct(r.rate)}%")
+            if (r.acceptsToNextPercent != null && r.nextTarget != null)
+                parts += "+${r.acceptsToNextPercent}건→${r.nextTarget}%"
+            if (r.rejectsToDropPercent != null && r.dropTarget != null)
+                parts += "거절${r.rejectsToDropPercent}→${r.dropTarget}%"
+            return parts.joinToString(" · ")
+        }
+    }
+}
