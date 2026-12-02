@@ -75,24 +75,49 @@ class SettingsActivity : Activity() {
         kw.addView(Ui.text(this, "거절 버튼 글자", 17f))
         val rej = Ui.field(this, store.rejectKeywords)
         kw.addView(rej)
+        kw.addView(Ui.text(this, "금액 뒤에 붙는 글자 (예: 원)", 17f))
+        val fee = Ui.field(this, store.feeKeywords)
+        kw.addView(fee)
+        kw.addView(Ui.text(this, "전체 거리 앞 글자 (예: 총)", 17f))
+        val total = Ui.field(this, store.totalKeywords)
+        kw.addView(total)
+        kw.addView(Ui.text(this, "가게까지 거리 앞 글자", 17f))
+        val pickup = Ui.field(this, store.pickupKeywords)
+        kw.addView(pickup)
+        kw.addView(Ui.text(this, "고객까지 거리 앞 글자", 17f))
+        val drop = Ui.field(this, store.dropKeywords)
+        kw.addView(drop)
+        kw.addView(Ui.text(this, "배달 완료 버튼 글자", 17f))
+        val done = Ui.field(this, store.doneKeywords)
+        kw.addView(done)
         kw.addView(Ui.row(this,
             Ui.button(this, "저장", Ui.GREEN, 19f) {
                 store.offerKeywords = offer.text.toString()
                 store.acceptKeywords = acc.text.toString()
                 store.rejectKeywords = rej.text.toString()
+                store.feeKeywords = fee.text.toString()
+                store.totalKeywords = total.text.toString()
+                store.pickupKeywords = pickup.text.toString()
+                store.dropKeywords = drop.text.toString()
+                store.doneKeywords = done.text.toString()
                 toast("저장했어요")
             },
             Ui.button(this, "처음 값으로", Ui.GRAY, 19f) {
                 offer.setText(Store.DEFAULT_OFFER_KW)
                 acc.setText(Store.DEFAULT_ACCEPT_KW)
                 rej.setText(Store.DEFAULT_REJECT_KW)
+                fee.setText(Store.DEFAULT_FEE_KW)
+                total.setText(Store.DEFAULT_TOTAL_KW)
+                pickup.setText(Store.DEFAULT_PICKUP_KW)
+                drop.setText(Store.DEFAULT_DROP_KW)
+                done.setText(Store.DEFAULT_DONE_KW)
             },
         ))
         col.addView(kw)
 
         col.addView(Ui.gap(this, 20f))
         col.addView(Ui.text(this,
-            "이 앱은 쿠팡 앱 화면의 글자를 읽기만 합니다. 버튼을 대신 누르지 않고, 읽은 내용을 인터넷으로 보내지 않습니다.",
+            "이 앱은 쿠팡 앱 화면의 글자를 읽기만 합니다. 버튼을 대신 누르지 않고, 읽은 내용과 위치를 인터넷으로 보내지 않습니다. 위치는 배달 중에만 폰 안에 기록합니다.",
             15f, color = Ui.GRAY))
         col.addView(Ui.gap(this, 14f))
         col.addView(Ui.button(this, "돌아가기", Ui.GRAY, 19f) { finish() })

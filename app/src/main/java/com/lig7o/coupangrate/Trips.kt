@@ -1,0 +1,237 @@
+package com.lig7o.coupangrate
+
+import android.content.Context
+import android.content.Intent
+import androidx.core.content.FileProvider
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+
+/** 배달 한 건. 거리는 km, 금액은 원. */
+data class Trip(
+    val id: Long,
+    val startMs: Long,
+    val endMs: Long? = null,
+    val fee: Int? = null,
+    val coupangKm: Double? = null,
+    val pickupKm: Double? = null,
+    val dropKm: Double? = null,
+    val realKm: Double = 0.0,
+    val points: Int = 0,
+) {
+    val open get() = endMs == null
+}
+
+/** GPS 점 하나. */
+data class GeoPoint(val lat: Double, val lon: Double, val accuracyM: Float, val timeMs: Long)
+
+/**
+ * 배달 기록 저장소. 기록은 trips.json, 진행 중 배달의 GPS 점은 points/<id>.txt 에 둔다.
+ * 바뀔 때마다 prefs 의 "trips_version" 을 올려서 화면과 떠 있는 표시가 다시 그리게 한다.
+ */
+object TripRepo {
+    const val K_VERSION = "trips_version"
+    /** 너무 오래 열린 기록은 자동 마감 (깜빡 잊었을 때). */
+    private const val MAX_OPEN_MS = 3 * 60 * 60 * 1000L
+
+    private var cache: MutableList<Trip>? = null
+    private val pointCache = HashMap<Long, MutableList<GeoPoint>>()
+
+    private fun file(ctx: Context) = File(ctx.filesDir, "trips.json")
+    private fun pointFile(ctx: Context, id: Long) =
+        File(File(ctx.filesDir, "points").apply { mkdirs() }, "$id.txt")
+
+    @Synchronized
+    fun all(ctx: Context): List<Trip> = load(ctx).toList()
+
+    @Synchronized
+    fun openTrips(ctx: Context): List<Trip> = load(ctx).filter { it.open }
+
+    private fun load(ctx: Context): MutableList<Trip> {
+        cache?.let { return it }
+        val list = mutableListOf<Trip>()
+        runCatching {
+            val arr = JSONArray(file(ctx).readText())
+            for (i in 0 until arr.length()) list += fromJson(arr.getJSONObject(i))
+        }
+        cache = list
+        return list
+    }
+
+    private fun save(ctx: Context) {
+        val arr = JSONArray()
+        load(ctx).forEach { arr.put(toJson(it)) }
+        val f = file(ctx)
+        val tmp = File(f.path + ".tmp")
+        tmp.writeText(arr.toString())
+        tmp.renameTo(f)
+        val p = Store(ctx).prefs
+        p.edit().putLong(K_VERSION, p.getLong(K_VERSION, 0) + 1).apply()
+    }
+
+    /** 수락한 콜로 새 기록을 연다. closePrevious 면 열린 기록은 먼저 마감한다. */
+    @Synchronized
+    fun start(ctx: Context, offer: OfferSnapshot?, closePrevious: Boolean, now: Long = System.currentTimeMillis()): Trip {
+        val list = load(ctx)
+        if (closePrevious) closeAllLocked(ctx, now)
+        val t = Trip(
+            id = now, startMs = now,
+            fee = offer?.fee, coupangKm = offer?.distanceKm,
+            pickupKm = offer?.pickupKm, dropKm = offer?.dropKm,
+        )
+        list += t
+        pointCache[t.id] = mutableListOf()
+        save(ctx)
+        return t
+    }
+
+    /** 진행 중인 모든 기록에 GPS 점을 더한다 (묶음 배달이면 겹친 길은 각각 들어간다). */
+    @Synchronized
+    fun addPoint(ctx: Context, p: GeoPoint) {
+        val list = load(ctx)
+        var changed = false
+        for (i in list.indices) {
+            val t = list[i]
+            if (!t.open) continue
+            if (p.timeMs - t.startMs > MAX_OPEN_MS) {
+                list[i] = finish(ctx, t, t.startMs + MAX_OPEN_MS); changed = true; continue
+            }
+            val pts = points(ctx, t.id)
+            pts += p
+            pointFile(ctx, t.id).appendText("${p.lat},${p.lon},${p.accuracyM},${p.timeMs}\n")
+            list[i] = t.copy(realKm = CoreBridge.drivenKm(pts), points = pts.size)
+            changed = true
+        }
+        if (changed) save(ctx)
+    }
+
+    private fun points(ctx: Context, id: Long): MutableList<GeoPoint> =
+        pointCache.getOrPut(id) {
+            val f = pointFile(ctx, id)
+            if (!f.exists()) mutableListOf() else f.readLines().mapNotNull { line ->
+                val s = line.split(',')
+                if (s.size < 4) null else runCatching {
+                    GeoPoint(s[0].toDouble(), s[1].toDouble(), s[2].toFloat(), s[3].toLong())
+                }.getOrNull()
+            }.toMutableList()
+        }
+
+    private fun finish(ctx: Context, t: Trip, endMs: Long): Trip {
+        val pts = points(ctx, t.id)
+        pointCache.remove(t.id)
+        pointFile(ctx, t.id).delete()
+        return t.copy(endMs = endMs, realKm = CoreBridge.drivenKm(pts), points = pts.size)
+    }
+
+    /** 가장 먼저 시작한 진행 중 기록 하나를 마감한다. */
+    @Synchronized
+    fun closeOldest(ctx: Context, now: Long = System.currentTimeMillis()): Trip? {
+        val list = load(ctx)
+        val i = list.indexOfFirst { it.open }
+        if (i < 0) return null
+        list[i] = finish(ctx, list[i], now)
+        save(ctx)
+        return list[i]
+    }
+
+    @Synchronized
+    fun closeAll(ctx: Context, now: Long = System.currentTimeMillis()) {
+        if (closeAllLocked(ctx, now)) save(ctx)
+    }
+
+    private fun closeAllLocked(ctx: Context, now: Long): Boolean {
+        val list = load(ctx)
+        var any = false
+        for (i in list.indices) if (list[i].open) { list[i] = finish(ctx, list[i], now); any = true }
+        return any
+    }
+
+    @Synchronized
+    fun update(ctx: Context, t: Trip) {
+        val list = load(ctx)
+        val i = list.indexOfFirst { it.id == t.id }
+        if (i >= 0) { list[i] = t; save(ctx) }
+    }
+
+    @Synchronized
+    fun delete(ctx: Context, id: Long) {
+        val list = load(ctx)
+        if (list.removeAll { it.id == id }) {
+            pointCache.remove(id); pointFile(ctx, id).delete(); save(ctx)
+        }
+    }
+
+    fun startOfToday(now: Long = System.currentTimeMillis()): Long =
+        Calendar.getInstance().apply {
+            timeInMillis = now
+            set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+
+    private fun toJson(t: Trip) = JSONObject().apply {
+        put("id", t.id); put("start", t.startMs)
+        t.endMs?.let { put("end", it) }
+        t.fee?.let { put("fee", it) }
+        t.coupangKm?.let { put("ckm", it) }
+        t.pickupKm?.let { put("pkm", it) }
+        t.dropKm?.let { put("dkm", it) }
+        put("rkm", t.realKm); put("pts", t.points)
+    }
+
+    private fun fromJson(o: JSONObject) = Trip(
+        id = o.getLong("id"), startMs = o.getLong("start"),
+        endMs = if (o.has("end")) o.getLong("end") else null,
+        fee = if (o.has("fee")) o.getInt("fee") else null,
+        coupangKm = if (o.has("ckm")) o.getDouble("ckm") else null,
+        pickupKm = if (o.has("pkm")) o.getDouble("pkm") else null,
+        dropKm = if (o.has("dkm")) o.getDouble("dkm") else null,
+        realKm = o.optDouble("rkm", 0.0), points = o.optInt("pts", 0),
+    )
+
+    fun csvShareIntent(ctx: Context): Intent? {
+        val list = all(ctx)
+        if (list.isEmpty()) return null
+        val f = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.KOREA)
+        val sb = StringBuilder("﻿시작,끝,금액(원),쿠팡거리(km),실제거리(km),차이(km),차이(%),원/km(쿠팡),원/km(실제)\n")
+        for (t in list.sortedBy { it.startMs }) {
+            val d = CoreBridge.diff(t.coupangKm, t.realKm)
+            sb.append(listOf(
+                f.format(Date(t.startMs)), t.endMs?.let { f.format(Date(it)) } ?: "진행 중",
+                t.fee?.toString() ?: "", t.coupangKm?.let { km(it) } ?: "", km(t.realKm),
+                d?.first?.let { km(it) } ?: "", d?.second?.let { String.format(Locale.US, "%.0f", it) } ?: "",
+                CoreBridge.wonPerKm(t.fee, t.coupangKm)?.toString() ?: "",
+                CoreBridge.wonPerKm(t.fee, t.realKm)?.toString() ?: "",
+            ).joinToString(",")).append('\n')
+        }
+        val dir = File(ctx.cacheDir, "share").apply { mkdirs() }
+        val out = File(dir, "배달기록-" + SimpleDateFormat("yyyyMMdd-HHmm", Locale.KOREA).format(Date()) + ".csv")
+        dir.listFiles()?.forEach { if (it.name.endsWith(".csv")) it.delete() }
+        out.writeText(sb.toString())
+        val uri = FileProvider.getUriForFile(ctx, "com.lig7o.coupangrate.files", out)
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = "text/csv"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_SUBJECT, "배달 기록")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        return Intent.createChooser(send, "배달 기록 보내기")
+    }
+
+    fun km(v: Double): String = String.format(Locale.US, "%.1f", v)
+    fun won(v: Int): String = String.format(Locale.KOREA, "%,d", v)
+}
+
+/** 콜 화면에서 읽은 값 (OfferParser 결과를 앱 안에서 쓰는 모양). */
+data class OfferSnapshot(
+    val fee: Int?,
+    val distanceKm: Double?,
+    val pickupKm: Double?,
+    val dropKm: Double?,
+    val rawFee: String?,
+    val rawDist: String?,
+    val timeMs: Long,
+)

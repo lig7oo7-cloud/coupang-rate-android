@@ -1,5 +1,6 @@
 package com.lig7o.coupangrate
 
+import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
@@ -48,6 +49,11 @@ class MainActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeListe
         col.addView(Ui.button(this, "↶ 되돌리기 (마지막 1건 지우기)", Ui.GRAY, 20f) {
             val e = store.undo()
             toast(if (e == null) "지울 것이 없어요" else "${if (e.accept) "수락" else "거절"} 1건을 지웠어요")
+        })
+
+        col.addView(Ui.gap(this, 10f))
+        col.addView(Ui.button(this, "🚗 배달 기록 (금액 · 거리)", Ui.BLUE, 20f) {
+            startActivity(Intent(this, TripsActivity::class.java))
         })
 
         // 지난주 기준
@@ -124,6 +130,8 @@ class MainActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeListe
     /** 접근성 설정은 그대로 두고, 세기만 멈추고 표시를 숨긴 뒤 화면을 닫는다. */
     private fun exitApp() {
         store.paused = true
+        TripRepo.closeAll(this) // GPS 도 멈춘다
+        LocationService.sync(this)
         toast("종료했어요. 다시 쓰려면 앱 아이콘을 누르세요")
         finishAndRemoveTask()
     }
@@ -213,6 +221,58 @@ class MainActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeListe
         })
         s.addView(Ui.text(this,
             "떠 있는 표시: 끌어서 옮기고, 한 번 누르면 작게/크게, ↶ 누르면 마지막 1건 되돌리기.", 16f, color = Ui.GRAY))
+
+        // 실제 거리 재기 (위치 권한)
+        s.addView(Ui.gap(this, 18f))
+        s.addView(Ui.text(this, "실제 달린 거리 재기", 22f, bold = true))
+        when {
+            !LocationService.hasLocation(this) -> {
+                s.addView(Ui.text(this,
+                    "[위치 허용]을 누르고 '앱 사용 중에만 허용'을 고르세요.
+(알림 허용을 물으면 '허용'도 눌러 주세요)", 19f))
+                s.addView(Ui.button(this, "위치 허용", Ui.BLUE) { askLocation() })
+            }
+            !LocationService.hasBackground(this) -> {
+                s.addView(Ui.text(this,
+                    "한 단계 더: 쿠팡 앱을 보고 있을 때도 거리를 재려면 '항상 허용'이 필요해요.
+" +
+                        "[항상 허용 켜기] → 나오는 화면에서 '항상 허용'을 고르고 뒤로 오세요.
+" +
+                        "안 되면 [앱 정보 열기] → 권한 → 위치 → '항상 허용'.", 18f))
+                s.addView(Ui.button(this, "항상 허용 켜기", Ui.BLUE) {
+                    if (Build.VERSION.SDK_INT >= 29)
+                        requestPermissions(arrayOf(Manifest.permission.ACCESS_BACKGROUND_LOCATION), 2)
+                })
+                s.addView(Ui.gap(this, 8f))
+                s.addView(Ui.button(this, "앱 정보 열기", Ui.GRAY, 18f) {
+                    startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.parse("package:$packageName")))
+                })
+            }
+            else -> s.addView(Ui.text(this,
+                "✅ 위치 권한 켜짐. 콜을 수락하면 거리를 재기 시작하고, 쿠팡에서 '배달 완료'를 누르거나 " +
+                    "떠 있는 표시의 [완료]를 누르면 멈춰요.", 18f, color = Ui.GREEN))
+        }
+        LocationService.lastError?.let { s.addView(Ui.text(this, "⚠ $it", 17f, color = Ui.RED)) }
+        s.addView(CheckBox(this).apply {
+            text = "묶음 배달 (다음 콜을 수락해도 앞 배달을 끝내지 않고 각각 재기)"
+            textSize = 17f
+            isChecked = store.bundleMode
+            setOnCheckedChangeListener { _, c -> store.bundleMode = c }
+        })
+    }
+
+    private fun askLocation() {
+        val list = mutableListOf(
+            Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION,
+        )
+        if (Build.VERSION.SDK_INT >= 33) list += Manifest.permission.POST_NOTIFICATIONS
+        requestPermissions(list.toTypedArray(), 1)
+    }
+
+    override fun onRequestPermissionsResult(code: Int, perms: Array<out String>, results: IntArray) {
+        super.onRequestPermissionsResult(code, perms, results)
+        refresh()
     }
 
     private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_SHORT).show()

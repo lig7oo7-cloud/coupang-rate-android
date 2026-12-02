@@ -28,6 +28,9 @@ class Overlay(private val ctx: Context, private val store: Store) {
     private lateinit var label: TextView
     private lateinit var undoBtn: TextView
     private lateinit var closeBtn: TextView
+    private lateinit var tripRow: LinearLayout
+    private lateinit var tripText: TextView
+    private var offer: OfferSnapshot? = null
     private lateinit var params: WindowManager.LayoutParams
     private var flashing = false
     private val bg = GradientDrawable().apply { cornerRadius = dp(24f) }
@@ -61,14 +64,46 @@ class Overlay(private val ctx: Context, private val store: Store) {
             setOnLongClickListener { store.paused = true; true }
         }
         val pad = dp(10f).toInt()
-        val layout = LinearLayout(ctx).apply {
+        val top = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = bg
-            setPadding(pad + pad / 2, pad, pad + pad / 2, pad)
             addView(label)
             addView(undoBtn)
             addView(closeBtn)
+        }
+        // 배달 중일 때만 보이는 줄: 지금까지 달린 거리 + [완료]
+        tripText = TextView(ctx).apply {
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+        }
+        val doneBtn = TextView(ctx).apply {
+            text = "완료"
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            val p = dp(6f).toInt()
+            setPadding(p * 2, p, p * 2, p)
+            background = GradientDrawable().apply {
+                cornerRadius = dp(14f); setColor(Color.rgb(30, 142, 62))
+            }
+            contentDescription = "배달 완료"
+            setOnClickListener { finishTrip() }
+        }
+        tripRow = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(6f).toInt(), 0, 0)
+            addView(tripText)
+            addView(doneBtn, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { marginStart = dp(12f).toInt() })
+        }
+        val layout = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            background = bg
+            setPadding(pad + pad / 2, pad, pad + pad / 2, pad)
+            addView(top)
+            addView(tripRow)
         }
         params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -103,12 +138,50 @@ class Overlay(private val ctx: Context, private val store: Store) {
         if (root == null || flashing) return
         val r = store.result()
         val compact = store.overlayCompact
-        label.text = if (compact) "${Store.pct(r.rate)}%" else Store.summary(r)
-        label.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (compact) 16f else 15f)
+        val o = offer
+        if (o != null) {
+            // 콜이 떠 있는 동안은 금액·거리를 크게
+            label.text = CoreBridge.offerLine(o).ifEmpty { "콜 금액·거리 못 읽음" } +
+                if (compact) "" else "
+" + Store.summary(r)
+            label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 21f)
+            bg.setColor(Color.argb(230, 20, 60, 120))
+        } else {
+            label.text = if (compact) "${Store.pct(r.rate)}%" else Store.summary(r)
+            label.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (compact) 16f else 15f)
+            bg.setColor(Color.argb(215, 30, 30, 30))
+        }
         undoBtn.visibility = if (compact) View.GONE else View.VISIBLE
         closeBtn.visibility = if (compact) View.GONE else View.VISIBLE
-        bg.setColor(Color.argb(215, 30, 30, 30))
+        refreshTrip()
         root?.alpha = 1f
+    }
+
+    /** 콜 화면에서 읽은 금액·거리를 보여 준다. null 이면 원래 표시로. */
+    fun setOffer(o: OfferSnapshot?) {
+        if (o == offer) return
+        offer = o
+        refresh()
+    }
+
+    fun refreshTrip() {
+        if (root == null) return
+        val open = TripRepo.openTrips(ctx)
+        val err = LocationService.lastError
+        if (open.isEmpty()) { tripRow.visibility = View.GONE; return }
+        tripRow.visibility = View.VISIBLE
+        val km = open.joinToString(" / ") { TripRepo.km(it.realKm) + "km" }
+        tripText.text = (if (open.size > 1) "🚗 배달 ${open.size}건 " else "🚗 배달 중 ") + km +
+            (if (err != null) "
+⚠ $err" else "")
+    }
+
+    private fun finishTrip() {
+        val t = TripRepo.closeOldest(ctx)
+        LocationService.sync(ctx)
+        message(if (t == null) "진행 중 배달 없음" else "배달 완료 · 실제 ${TripRepo.km(t.realKm)}km",
+            Color.argb(235, 30, 142, 62))
+        refreshTrip()
     }
 
     fun flash(accept: Boolean) {

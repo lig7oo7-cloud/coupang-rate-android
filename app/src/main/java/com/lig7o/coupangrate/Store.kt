@@ -38,6 +38,33 @@ class Store(context: Context) {
         get() = prefs.getString(K_REJECT_KW, DEFAULT_REJECT_KW) ?: DEFAULT_REJECT_KW
         set(v) = prefs.edit().putString(K_REJECT_KW, v).apply()
 
+    private fun kw(key: String, def: String) = prefs.getString(key, def) ?: def
+
+    var feeKeywords: String
+        get() = kw(K_FEE_KW, DEFAULT_FEE_KW)
+        set(v) = prefs.edit().putString(K_FEE_KW, v).apply()
+
+    var totalKeywords: String
+        get() = kw(K_TOTAL_KW, DEFAULT_TOTAL_KW)
+        set(v) = prefs.edit().putString(K_TOTAL_KW, v).apply()
+
+    var pickupKeywords: String
+        get() = kw(K_PICKUP_KW, DEFAULT_PICKUP_KW)
+        set(v) = prefs.edit().putString(K_PICKUP_KW, v).apply()
+
+    var dropKeywords: String
+        get() = kw(K_DROP_KW, DEFAULT_DROP_KW)
+        set(v) = prefs.edit().putString(K_DROP_KW, v).apply()
+
+    var doneKeywords: String
+        get() = kw(K_DONE_KW, DEFAULT_DONE_KW)
+        set(v) = prefs.edit().putString(K_DONE_KW, v).apply()
+
+    /** 묶음 배달: 켜면 다음 콜을 수락해도 이전 기록을 마감하지 않고 겹쳐서 각각 잰다. */
+    var bundleMode: Boolean
+        get() = prefs.getBoolean(K_BUNDLE, false)
+        set(v) = prefs.edit().putBoolean(K_BUNDLE, v).apply()
+
     var autoCount: Boolean
         get() = prefs.getBoolean(K_AUTO, true)
         set(v) = prefs.edit().putBoolean(K_AUTO, v).apply()
@@ -127,6 +154,17 @@ class Store(context: Context) {
         const val K_LEARN = "learning"
         const val K_EVENTS = "events"
         const val K_PAUSED = "paused"
+        const val K_FEE_KW = "kw_fee"
+        const val K_TOTAL_KW = "kw_total"
+        const val K_PICKUP_KW = "kw_pickup"
+        const val K_DROP_KW = "kw_drop"
+        const val K_DONE_KW = "kw_done"
+        const val K_BUNDLE = "bundle_mode"
+        const val DEFAULT_FEE_KW = "원"
+        const val DEFAULT_TOTAL_KW = "총"
+        const val DEFAULT_PICKUP_KW = "픽업, 가게"
+        const val DEFAULT_DROP_KW = "배달, 고객"
+        const val DEFAULT_DONE_KW = "배달 완료, 배달완료"
 
         /** 짐작한 기본값. 설정에서 설치된 앱 중 고를 수 있다. */
         const val DEFAULT_PACKAGE = "com.coupang.mobile.eats.courier"

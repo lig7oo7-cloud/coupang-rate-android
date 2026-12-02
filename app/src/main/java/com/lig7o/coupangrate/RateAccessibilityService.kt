@@ -19,6 +19,9 @@ class RateAccessibilityService : AccessibilityService(),
     private lateinit var store: Store
     private lateinit var overlay: Overlay
     private lateinit var tracker: OfferTracker
+    private lateinit var parser: com.lig7o.coupangrate.core.OfferParser
+    private var lastOffer: OfferSnapshot? = null
+    private var lastLearnedOffer = ""
     private val handler = Handler(Looper.getMainLooper())
     private var pendingScreenPkg: String? = null
     private val screenTask = Runnable { readScreen() }
@@ -31,6 +34,7 @@ class RateAccessibilityService : AccessibilityService(),
         buildTracker()
         store.prefs.registerOnSharedPreferenceChangeListener(this)
         updateOverlay()
+        LocationService.sync(this)
     }
 
     private fun updateOverlay() {
@@ -44,12 +48,30 @@ class RateAccessibilityService : AccessibilityService(),
             rejectKeywords = Store.splitKeywords(store.rejectKeywords),
             onResult = { r -> handler.post { onResult(r) } },
         )
+        parser = CoreBridge.parser(store)
     }
+
+    private fun matches(text: String, keywords: String) =
+        Store.splitKeywords(keywords).any { text.contains(it, ignoreCase = true) }
+
+    /** OfferTracker 와 같은 기준: 수락 버튼 글자와 콜 글자가 함께 보이면 콜 화면. */
+    private fun offerVisible(texts: List<String>) =
+        texts.any { matches(it, store.acceptKeywords) && !matches(it, store.rejectKeywords) } &&
+            texts.any { matches(it, store.offerKeywords) }
 
     private fun onResult(r: OfferTracker.Result) {
         val accept = r == OfferTracker.Result.ACCEPT
         if (store.learning) LearnLog.note(this, "자동으로 셈: ${if (accept) "수락" else "거절"}")
-        if (!store.autoCount || store.paused) return
+        if (store.paused) return
+        val offer = lastOffer?.takeIf { SystemClock.elapsedRealtime() - it.timeMs < 3 * 60_000 }
+        lastOffer = null
+        overlay.setOffer(null)
+        if (accept) {
+            // 수락한 콜로 배달 기록 시작. 묶음 배달이 아니면 이전 기록은 마감.
+            TripRepo.start(this, offer, closePrevious = !store.bundleMode)
+            LocationService.sync(this)
+        }
+        if (!store.autoCount) return
         store.add(accept, auto = true)
         overlay.flash(accept)
     }
@@ -80,6 +102,7 @@ class RateAccessibilityService : AccessibilityService(),
                         readScreen()
                     }
                     tracker.onClick(text, SystemClock.elapsedRealtime())
+                    if (matches(text, store.doneKeywords)) onDelivered()
                 }
             }
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,
@@ -99,8 +122,35 @@ class RateAccessibilityService : AccessibilityService(),
         if (root.packageName?.toString() != pkg) return
         val texts = ArrayList<String>()
         collect(root, texts, 0)
-        if (shouldLearn(pkg)) LearnLog.screen(this, pkg, texts)
-        if (isTarget(pkg)) tracker.onScreen(texts, SystemClock.elapsedRealtime())
+        val now = SystemClock.elapsedRealtime()
+        val snap = CoreBridge.parse(parser, texts, now)
+        if (shouldLearn(pkg)) {
+            LearnLog.screen(this, pkg, texts)
+            // 금액·거리를 어떻게 읽었는지도 남긴다 (실제 쿠팡 글자 맞추기용).
+            val read = "금액=${snap.fee ?: "-"} (글자: ${snap.rawFee ?: "-"}), " +
+                "거리=${snap.distanceKm ?: "-"}km (글자: ${snap.rawDist ?: "-"}), " +
+                "픽업=${snap.pickupKm ?: "-"} 배달=${snap.dropKm ?: "-"}, 콜화면=${offerVisible(texts)}"
+            if ((snap.fee != null || snap.distanceKm != null) && read != lastLearnedOffer) {
+                lastLearnedOffer = read
+                LearnLog.note(this, "읽은 값: $read")
+            }
+        }
+        if (!isTarget(pkg)) return
+        if (offerVisible(texts)) {
+            if (snap.fee != null || snap.distanceKm != null) lastOffer = snap
+            overlay.setOffer(lastOffer ?: snap)
+        } else {
+            overlay.setOffer(null)
+        }
+        tracker.onScreen(texts, now)
+    }
+
+    /** 쿠팡의 "배달 완료" 버튼을 누르면 가장 오래된 진행 중 배달을 마감한다. */
+    private fun onDelivered() {
+        val t = TripRepo.closeOldest(this) ?: return
+        LocationService.sync(this)
+        if (store.learning) LearnLog.note(this, "배달 완료 감지: 실제 ${TripRepo.km(t.realKm)}km")
+        overlay.refreshTrip()
     }
 
     private fun collect(node: AccessibilityNodeInfo?, out: MutableList<String>, depth: Int) {
@@ -123,13 +173,19 @@ class RateAccessibilityService : AccessibilityService(),
 
     override fun onSharedPreferenceChanged(prefs: SharedPreferences?, key: String?) {
         when (key) {
-            Store.K_OFFER_KW, Store.K_ACCEPT_KW, Store.K_REJECT_KW, Store.K_PACKAGE -> buildTracker()
+            Store.K_OFFER_KW, Store.K_ACCEPT_KW, Store.K_REJECT_KW, Store.K_PACKAGE,
+            Store.K_FEE_KW, Store.K_TOTAL_KW, Store.K_PICKUP_KW, Store.K_DROP_KW -> buildTracker()
+            TripRepo.K_VERSION -> overlay.refreshTrip()
             Store.K_OVERLAY, Store.K_PAUSED -> {
                 if (store.paused) {
                     handler.removeCallbacks(screenTask)
                     pendingScreenPkg = null
                     buildTracker() // 반쯤 본 콜 상태를 버린다
+                    lastOffer = null
+                    overlay.setOffer(null)
+                    TripRepo.closeAll(this) // 종료하면 GPS 도 멈춘다
                 }
+                LocationService.sync(this)
                 updateOverlay()
             }
             Store.K_EVENTS, Store.K_LW_ACCEPTED, Store.K_LW_RATE, Store.K_COMPACT -> overlay.refresh()
