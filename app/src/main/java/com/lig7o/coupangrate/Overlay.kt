@@ -142,8 +142,7 @@ class Overlay(private val ctx: Context, private val store: Store) {
         if (o != null) {
             // 콜이 떠 있는 동안은 금액·거리를 크게
             label.text = CoreBridge.offerLine(o).ifEmpty { "콜 금액·거리 못 읽음" } +
-                if (compact) "" else "
-" + Store.summary(r)
+                if (compact) "" else "\n" + Store.summary(r)
             label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 21f)
             bg.setColor(Color.argb(230, 20, 60, 120))
         } else {
@@ -172,8 +171,7 @@ class Overlay(private val ctx: Context, private val store: Store) {
         tripRow.visibility = View.VISIBLE
         val km = open.joinToString(" / ") { TripRepo.km(it.realKm) + "km" }
         tripText.text = (if (open.size > 1) "🚗 배달 ${open.size}건 " else "🚗 배달 중 ") + km +
-            (if (err != null) "
-⚠ $err" else "")
+            (if (err != null) "\n⚠ $err" else "")
     }
 
     private fun finishTrip() {

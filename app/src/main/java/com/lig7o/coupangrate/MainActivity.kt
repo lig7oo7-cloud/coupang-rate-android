@@ -228,16 +228,13 @@ class MainActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeListe
         when {
             !LocationService.hasLocation(this) -> {
                 s.addView(Ui.text(this,
-                    "[위치 허용]을 누르고 '앱 사용 중에만 허용'을 고르세요.
-(알림 허용을 물으면 '허용'도 눌러 주세요)", 19f))
+                    "[위치 허용]을 누르고 '앱 사용 중에만 허용'을 고르세요.\n(알림 허용을 물으면 '허용'도 눌러 주세요)", 19f))
                 s.addView(Ui.button(this, "위치 허용", Ui.BLUE) { askLocation() })
             }
             !LocationService.hasBackground(this) -> {
                 s.addView(Ui.text(this,
-                    "한 단계 더: 쿠팡 앱을 보고 있을 때도 거리를 재려면 '항상 허용'이 필요해요.
-" +
-                        "[항상 허용 켜기] → 나오는 화면에서 '항상 허용'을 고르고 뒤로 오세요.
-" +
+                    "한 단계 더: 쿠팡 앱을 보고 있을 때도 거리를 재려면 '항상 허용'이 필요해요.\n" +
+                        "[항상 허용 켜기] → 나오는 화면에서 '항상 허용'을 고르고 뒤로 오세요.\n" +
                         "안 되면 [앱 정보 열기] → 권한 → 위치 → '항상 허용'.", 18f))
                 s.addView(Ui.button(this, "항상 허용 켜기", Ui.BLUE) {
                     if (Build.VERSION.SDK_INT >= 29)
