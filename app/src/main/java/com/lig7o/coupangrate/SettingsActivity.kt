@@ -94,6 +94,9 @@ class SettingsActivity : Activity() {
         kw.addView(Ui.text(this, "배달 완료 버튼 글자", 17f))
         val done = Ui.field(this, store.doneKeywords)
         kw.addView(done)
+        kw.addView(Ui.text(this, "콜이 몇 초 넘게 떠 있다 사라지면 '시간 초과 거절'로 셀까요 (초)", 17f))
+        val timeout = Ui.number(this, store.timeoutSec.toString(), decimal = false)
+        kw.addView(timeout)
         kw.addView(Ui.row(this,
             Ui.button(this, "저장", Ui.GREEN, 19f) {
                 store.offerKeywords = offer.text.toString()
@@ -104,6 +107,8 @@ class SettingsActivity : Activity() {
                 store.pickupKeywords = pickup.text.toString()
                 store.dropKeywords = drop.text.toString()
                 store.doneKeywords = done.text.toString()
+                timeout.text.toString().trim().toIntOrNull()?.takeIf { it in 3..120 }
+                    ?.let { store.timeoutSec = it }
                 toast("저장했어요")
             },
             Ui.button(this, "처음 값으로", Ui.GRAY, 19f) {
@@ -115,6 +120,7 @@ class SettingsActivity : Activity() {
                 pickup.setText(Store.DEFAULT_PICKUP_KW)
                 drop.setText(Store.DEFAULT_DROP_KW)
                 done.setText(Store.DEFAULT_DONE_KW)
+                timeout.setText("15")
             },
         ))
         col.addView(kw)

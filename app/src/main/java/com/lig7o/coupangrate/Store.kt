@@ -109,6 +109,25 @@ class Store(context: Context) {
         get() = prefs.getLong(K_STOP_MS, 0)
         set(v) = prefs.edit().putLong(K_STOP_MS, v).apply()
 
+    /** 콜이 이 초 이상 떠 있다가 누름 없이 사라지면 시간 초과 거절로 센다. */
+    var timeoutSec: Int
+        get() = prefs.getInt(K_TIMEOUT, 15)
+        set(v) = prefs.edit().putInt(K_TIMEOUT, v).apply()
+
+    /**
+     * 쿠팡 앱에 지금 보이는 수락률로 맞춘다.
+     * 지금까지의 수락 건수(기준+센 것)는 그대로 두고, 그 건수에서 이 수락률이 되도록 기준을 다시 잡는다.
+     * 센 기록은 기준에 합쳐졌으므로 비운다.
+     */
+    fun calibrate(currentRate: Double) {
+        val r = result()
+        prefs.edit()
+            .putInt(K_LW_ACCEPTED, r.accepted)
+            .putFloat(K_LW_RATE, currentRate.toFloat())
+            .putString(K_EVENTS, "")
+            .apply()
+    }
+
     var autoCount: Boolean
         get() = prefs.getBoolean(K_AUTO, true)
         set(v) = prefs.edit().putBoolean(K_AUTO, v).apply()
@@ -216,6 +235,8 @@ class Store(context: Context) {
         const val K_STOP_MS = "stop_ms"
         const val DEFAULT_ON_KW = "온, ON, 운행 시작, 운행시작, 배달 시작, 업무 시작, 출근"
         const val DEFAULT_OFF_KW = "오프, OFF, 운행 종료, 운행종료, 배달 종료, 업무 종료, 퇴근"
+
+        const val K_TIMEOUT = "timeout_sec"
         const val DEFAULT_FEE_KW = "원"
         const val DEFAULT_TOTAL_KW = "총"
         const val DEFAULT_PICKUP_KW = "픽업, 가게"
