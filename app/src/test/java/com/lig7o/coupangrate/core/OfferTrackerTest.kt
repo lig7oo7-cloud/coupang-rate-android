@@ -1,34 +1,78 @@
 package com.lig7o.coupangrate.core
 
+import com.lig7o.coupangrate.core.OfferTracker.Result.ACCEPT
+import com.lig7o.coupangrate.core.OfferTracker.Result.REJECT
+import com.lig7o.coupangrate.core.OfferTracker.Result.TIMEOUT
+import com.lig7o.coupangrate.core.OfferTracker.Result.UNKNOWN
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class OfferTrackerTest {
     private val results = mutableListOf<OfferTracker.Result>()
-    private val tracker = OfferTracker { results.add(it) }
-    private val offer = listOf("새로운 주문", "수락하기")
+    private val tracker = OfferTracker(timeoutMs = 15_000) { results.add(it) }
+    private val offer = listOf("새로운 주문", "3,500원", "2.1km", "수락하기", "거절")
+    private val delivering = listOf("픽업하러 가는 중", "3,500원", "2.1km")
 
-    @Test fun countsAcceptedOfferOnceAndRearmsAfterDisappearance() {
-        tracker.onScreen(offer, 1)
-        tracker.onClick("수락하기", 2)
-        tracker.onScreen(offer, 3)
-        tracker.onClick("거절하기", 4)
-        tracker.onScreen(emptyList(), 5)
-        tracker.onScreen(offer, 6)
-        tracker.onClick("거절하기", 7)
-        tracker.onScreen(emptyList(), 8)
-        assertEquals(listOf(OfferTracker.Result.ACCEPT, OfferTracker.Result.REJECT), results)
+    @Test fun acceptThenRejectAreCountedOnce() {
+        tracker.onScreen(offer, 0)
+        tracker.onClick("수락하기", 2_000)
+        tracker.onScreen(offer, 2_100)
+        tracker.onScreen(delivering, 2_500)
+        tracker.onScreen(offer, 60_000)
+        tracker.onClick("거절", 61_000)
+        tracker.onScreen(emptyList(), 61_500)
+        assertEquals(listOf(ACCEPT, REJECT), results)
     }
 
-    @Test fun disappearanceRejectsOnlyAnUnresolvedOffer() {
-        tracker.onScreen(listOf("수락"), 1)
-        tracker.onClick("수락", 2)
-        tracker.onScreen(offer, 3)
-        tracker.onScreen(offer, 4)
-        tracker.onClick("상세 보기", 5)
-        tracker.onScreen(emptyList(), 6)
-        tracker.onScreen(emptyList(), 7)
-        assertEquals(listOf(OfferTracker.Result.REJECT), results)
+    /** 예전 버그: 누르자마자 화면이 바뀌어 누름보다 화면이 먼저 읽히면 거절로 셌다. */
+    @Test fun screenChangeBeforeClickStillCountsAccept() {
+        tracker.onScreen(offer, 0)
+        tracker.onScreen(delivering, 3_000)
+        tracker.onClick("수락하기", 3_010)
+        tracker.onScreen(delivering, 9_000)
+        assertEquals(listOf(ACCEPT), results)
+    }
+
+    /** 예전 버그: 누른 글자를 못 읽으면 사라짐 = 거절로 셌다. 이제는 세지 않는다. */
+    @Test fun quickDisappearanceWithoutClickIsUnknownNotReject() {
+        tracker.onScreen(offer, 0)
+        tracker.onScreen(delivering, 3_000)
+        tracker.onScreen(delivering, 6_000)
+        assertEquals(listOf(UNKNOWN), results)
+    }
+
+    @Test fun offerLeftToExpireIsTimeout() {
+        tracker.onScreen(offer, 0)
+        tracker.onScreen(offer, 10_000)
+        tracker.onScreen(emptyList(), 16_000)
+        tracker.onScreen(emptyList(), 19_000)
+        assertEquals(listOf(TIMEOUT), results)
+    }
+
+    @Test fun shortFlickerIsIgnored() {
+        tracker.onScreen(offer, 0)
+        tracker.onScreen(emptyList(), 1_000)
+        tracker.onScreen(offer, 1_300)
+        tracker.onClick("수락하기", 4_000)
+        assertEquals(listOf(ACCEPT), results)
+    }
+
+    /** 예전 버그: "수락률 75%" + "원" 이 보이는 홈·배달 화면을 콜로 봤다. */
+    @Test fun acceptanceRateTextIsNotAnOffer() {
+        val home = listOf("오늘 수익 45,000원", "수락률 75%", "수락한 주문 3건", "1.2km")
+        tracker.onScreen(home, 0)
+        tracker.onScreen(emptyList(), 30_000)
+        tracker.onScreen(emptyList(), 40_000)
+        tracker.onClick("수락률", 41_000)
+        assertEquals(emptyList<OfferTracker.Result>(), results)
+    }
+
+    @Test fun newOfferRightAfterUnresolvedOne() {
+        tracker.onScreen(offer, 0)
+        tracker.onScreen(emptyList(), 20_000)
+        tracker.onScreen(offer, 23_000)
+        tracker.onClick("수락하기", 25_000)
+        assertEquals(listOf(TIMEOUT, ACCEPT), results)
     }
 
     @Test fun supportsConfiguredKeywordsAndIgnoresOlderEvents() {
@@ -36,6 +80,6 @@ class OfferTrackerTest {
         custom.onScreen(listOf("요청", "받기"), 10)
         custom.onScreen(emptyList(), 9)
         custom.onClick("받기", 10)
-        assertEquals(listOf(OfferTracker.Result.ACCEPT), results)
+        assertEquals(listOf(ACCEPT), results)
     }
 }
