@@ -19,6 +19,8 @@ class OfferTracker(
     private val offerKeywords: List<String> = listOf("배달 요청", "새로운 주문", "km", "원"),
     private val acceptKeywords: List<String> = listOf("수락"),
     private val rejectKeywords: List<String> = listOf("거절"),
+    /** 콜이 사라진 직후 이 글자가 보이면 수락한 것으로 본다 (누름을 못 읽었을 때 대비). */
+    private val afterAcceptKeywords: List<String> = emptyList(),
     private val notButtonWords: List<String> = DEFAULT_NOT_BUTTON,
     private val goneGraceMs: Long = 2_000,
     private val timeoutMs: Long = 20_000,
@@ -62,7 +64,14 @@ class OfferTracker(
                 State.RESOLVED -> state = State.IDLE
                 State.ACTIVE -> {
                     val g = goneAt
-                    if (g == null) goneAt = timeMs
+                    if ((g == null || timeMs - g < goneGraceMs) &&
+                        texts.any { matches(it, afterAcceptKeywords) }
+                    ) {
+                        // 누름은 못 읽었지만 배달 시작 화면으로 넘어갔다 → 수락
+                        state = State.IDLE
+                        goneAt = null
+                        onResult(Result.ACCEPT)
+                    } else if (g == null) goneAt = timeMs
                     else if (timeMs - g >= goneGraceMs) {
                         finishUnresolved(g)
                         state = State.IDLE
@@ -79,9 +88,13 @@ class OfferTracker(
         val g = goneAt
         if (g != null && timeMs - g >= goneGraceMs) return
 
+        val t = text.trim()
+        val hasReject = matches(t, rejectKeywords)
+        val hasAccept = matches(t, acceptKeywords) && notButtonWords.none { t.contains(it) && it != "%" }
         val result = when {
-            matches(text, rejectKeywords) -> Result.REJECT
-            isAcceptButton(text) -> Result.ACCEPT
+            hasReject && hasAccept -> return // 두 버튼을 감싼 큰 칸을 누른 것: 판단 못 함
+            hasReject -> Result.REJECT
+            hasAccept -> Result.ACCEPT
             else -> return
         }
         state = State.RESOLVED
@@ -112,7 +125,7 @@ class OfferTracker(
         keywords.any { it.isNotBlank() && text.contains(it, ignoreCase = true) }
 
     companion object {
-        const val MAX_BUTTON_LEN = 12
+        const val MAX_BUTTON_LEN = 20
         val DEFAULT_NOT_BUTTON = listOf("수락률", "수락율", "수락한", "수락된", "수락됨", "수락 완료", "수락완료", "%")
     }
 }

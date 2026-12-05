@@ -205,7 +205,8 @@ class MainActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeListe
         s.addView(Ui.text(this, "자동으로 세기 준비", 22f, bold = true))
         val on = Ui.accessibilityEnabled(this)
         if (on) {
-            s.addView(Ui.text(this, "✅ 자동 세기가 켜져 있어요.\n쿠팡 앱 위에 작은 수락률 표시가 떠요.", 19f, color = Ui.GREEN))
+            s.addView(Ui.text(this, "✅ 접근성 켜져 있음", 19f, color = Ui.GREEN))
+            addDiagnosis(s)
         } else {
             s.addView(Ui.text(this,
                 "아래 순서대로 한 번만 해 주세요.\n\n" +
@@ -278,6 +279,34 @@ class MainActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeListe
             setOnCheckedChangeListener { _, c -> store.bundleMode = c }
         })
     }
+
+    /** 자동 세기가 어느 단계에서 막히는지 한눈에 보여 준다. */
+    private fun addDiagnosis(s: LinearLayout) {
+        s.addView(Ui.text(this, "자동 세기 점검 (쿠팡 콜 한 번 받은 뒤 보세요)", 19f, bold = true))
+        val running = RateAccessibilityService.running
+        val lines = listOf(
+            (if (running) "✅" else "❌") + " 1. 세기 서비스 " +
+                (if (running) "작동 중" else "멈춰 있음 → 접근성에서 스위치를 껐다가 다시 켜 주세요"),
+            mark(Store.D_SCREEN) + " 2. 쿠팡 화면 읽음: " + (store.diag(Store.D_SCREEN) ?: "아직 없음"),
+            mark(Store.D_OFFER) + " 3. 콜 화면 알아봄: " + (store.diag(Store.D_OFFER) ?: "아직 없음"),
+            mark(Store.D_CLICK) + " 4. 누른 버튼 글자: " + (store.diag(Store.D_CLICK) ?: "아직 없음"),
+            mark(Store.D_RESULT) + " 5. 판정: " + (store.diag(Store.D_RESULT) ?: "아직 없음"),
+        )
+        s.addView(Ui.text(this, lines.joinToString("\n"), 16f))
+        val other = store.diag(Store.D_OTHER_PKG)
+        if (store.diag(Store.D_SCREEN) == null && other != null) {
+            val pkg = other.substringAfterLast(' ')
+            s.addView(Ui.text(this,
+                "⚠ 지금 고른 앱(${store.targetPackage})이 아니라 다른 쿠팡 앱($pkg)을 봤어요. " +
+                    "배달 앱이 이것이면 아래 버튼을 누르세요.", 16f, color = Ui.RED))
+            s.addView(Ui.button(this, "이 앱을 읽도록 바꾸기", Ui.BLUE, 18f) {
+                store.targetPackage = pkg
+                toast("바꿨어요. 콜을 한 번 더 받아 보세요")
+            })
+        }
+    }
+
+    private fun mark(key: String) = if (store.diag(key) == null) "⬜" else "✅"
 
     private fun askLocation() {
         val list = mutableListOf(

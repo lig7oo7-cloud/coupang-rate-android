@@ -82,4 +82,26 @@ class OfferTrackerTest {
         custom.onClick("받기", 10)
         assertEquals(listOf(ACCEPT), results)
     }
+
+    @Test fun longClickTextWithAcceptCountsAccept() {
+        tracker.onScreen(offer, 0)
+        tracker.onClick("3,500원 2.1km 지금 바로 수락하기 남은 시간 12초", 2_000)
+        assertEquals(listOf(ACCEPT), results)
+    }
+
+    @Test fun clickOnContainerWithBothButtonsIsIgnored() {
+        tracker.onScreen(offer, 0)
+        tracker.onClick("거절 수락하기", 2_000)
+        tracker.onScreen(delivering, 3_000)
+        tracker.onScreen(delivering, 6_000)
+        assertEquals(listOf(UNKNOWN), results)
+    }
+
+    @Test fun afterAcceptScreenCountsAcceptWithoutClick() {
+        val t = OfferTracker(afterAcceptKeywords = listOf("가게로 이동")) { results.add(it) }
+        t.onScreen(offer, 0)
+        t.onScreen(listOf("가게로 이동", "3,500원"), 3_000)
+        t.onScreen(listOf("가게로 이동"), 9_000)
+        assertEquals(listOf(ACCEPT), results)
+    }
 }
