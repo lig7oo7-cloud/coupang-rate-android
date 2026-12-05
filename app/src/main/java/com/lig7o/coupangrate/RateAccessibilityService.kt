@@ -46,6 +46,8 @@ class RateAccessibilityService : AccessibilityService(),
             offerKeywords = Store.splitKeywords(store.offerKeywords),
             acceptKeywords = Store.splitKeywords(store.acceptKeywords),
             rejectKeywords = Store.splitKeywords(store.rejectKeywords),
+            afterAcceptKeywords = Store.splitKeywords(store.afterAcceptKeywords),
+            timeoutMs = store.timeoutSec * 1000L,
             onResult = { r -> handler.post { onResult(r) } },
         )
         parser = CoreBridge.parser(store)
@@ -54,15 +56,44 @@ class RateAccessibilityService : AccessibilityService(),
     private fun matches(text: String, keywords: String) =
         Store.splitKeywords(keywords).any { text.contains(it, ignoreCase = true) }
 
-    /** OfferTracker 와 같은 기준: 수락 버튼 글자와 콜 글자가 함께 보이면 콜 화면. */
-    private fun offerVisible(texts: List<String>) =
-        texts.any { matches(it, store.acceptKeywords) && !matches(it, store.rejectKeywords) } &&
-            texts.any { matches(it, store.offerKeywords) }
+    /** OfferTracker 와 똑같은 기준으로 콜 화면인지 본다. */
+    private fun offerVisible(texts: List<String>) = tracker.isOfferScreen(texts)
+
+    private val diagLast = HashMap<String, Long>()
+
+    /** 진단 값은 같은 칸을 3초에 한 번만 저장한다 (화면 바뀔 때마다 쓰면 무거움). */
+    private fun diag(key: String, value: String, force: Boolean = false) {
+        val now = SystemClock.elapsedRealtime()
+        if (!force && now - (diagLast[key] ?: 0L) < 3_000) return
+        diagLast[key] = now
+        store.diag(key, "${clock()} $value")
+    }
+
+    private fun clock() = java.text.SimpleDateFormat("MM-dd HH:mm:ss", java.util.Locale.KOREA)
+        .format(java.util.Date())
 
     private fun onResult(r: OfferTracker.Result) {
-        val accept = r == OfferTracker.Result.ACCEPT
-        if (store.learning) LearnLog.note(this, "자동으로 셈: ${if (accept) "수락" else "거절"}")
+        diag(Store.D_RESULT, when (r) {
+            OfferTracker.Result.ACCEPT -> "수락으로 셈"
+            OfferTracker.Result.REJECT -> "거절로 셈"
+            OfferTracker.Result.TIMEOUT -> "시간 초과 거절로 셈"
+            OfferTracker.Result.UNKNOWN -> "결과 모름 (안 셈)"
+        }, force = true)
+        if (store.learning) LearnLog.note(this, "자동 판정: " + when (r) {
+            OfferTracker.Result.ACCEPT -> "수락"
+            OfferTracker.Result.REJECT -> "거절"
+            OfferTracker.Result.TIMEOUT -> "시간 초과(거절로 셈)"
+            OfferTracker.Result.UNKNOWN -> "결과 모름(안 셈)"
+        })
         if (store.paused) return
+        if (r == OfferTracker.Result.UNKNOWN) {
+            // 수락인지 거절인지 확실하지 않으면 세지 않는다. 틀리게 세는 것보다 낫다.
+            lastOffer = null
+            overlay.setOffer(null)
+            if (store.autoCount) overlay.notice("콜 결과 못 읽음 · 안 셈")
+            return
+        }
+        val accept = r == OfferTracker.Result.ACCEPT
         val offer = lastOffer?.takeIf { SystemClock.elapsedRealtime() - it.timeMs < 3 * 60_000 }
         lastOffer = null
         overlay.setOffer(null)
@@ -89,12 +120,14 @@ class RateAccessibilityService : AccessibilityService(),
         if (store.paused) return
         val target = isTarget(pkg)
         val learn = shouldLearn(pkg)
+        if (!target && pkg.contains("coupang", ignoreCase = true)) diag(Store.D_OTHER_PKG, pkg)
         if (!target && !learn) return
 
         when (event.eventType) {
             AccessibilityEvent.TYPE_VIEW_CLICKED -> {
                 val text = clickedText(event)
                 if (learn) LearnLog.click(this, pkg, text.ifEmpty { "(글자 없음)" })
+                if (target) diag(Store.D_CLICK, text.ifEmpty { "(글자 없음)" }.take(60), force = true)
                 if (target && text.isNotEmpty()) {
                     // 누르기 직전 화면 상태를 먼저 반영한 뒤 클릭을 넘긴다.
                     if (pendingScreenPkg != null) {
@@ -136,7 +169,9 @@ class RateAccessibilityService : AccessibilityService(),
             }
         }
         if (!isTarget(pkg)) return
+        diag(Store.D_SCREEN, "글자 ${texts.size}개")
         if (offerVisible(texts)) {
+            diag(Store.D_OFFER, CoreBridge.offerLine(snap).ifEmpty { "금액 못 읽음" })
             if (snap.fee != null || snap.distanceKm != null) lastOffer = snap
             overlay.setOffer(lastOffer ?: snap)
         } else {
@@ -174,7 +209,8 @@ class RateAccessibilityService : AccessibilityService(),
     override fun onSharedPreferenceChanged(prefs: SharedPreferences?, key: String?) {
         when (key) {
             Store.K_OFFER_KW, Store.K_ACCEPT_KW, Store.K_REJECT_KW, Store.K_PACKAGE,
-            Store.K_FEE_KW, Store.K_TOTAL_KW, Store.K_PICKUP_KW, Store.K_DROP_KW -> buildTracker()
+            Store.K_FEE_KW, Store.K_TOTAL_KW, Store.K_PICKUP_KW, Store.K_DROP_KW,
+            Store.K_TIMEOUT, Store.K_AFTER_KW -> buildTracker()
             TripRepo.K_VERSION -> overlay.refreshTrip()
             Store.K_OVERLAY, Store.K_PAUSED -> {
                 if (store.paused) {

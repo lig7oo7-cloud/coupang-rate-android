@@ -65,6 +65,33 @@ class Store(context: Context) {
         get() = prefs.getBoolean(K_BUNDLE, false)
         set(v) = prefs.edit().putBoolean(K_BUNDLE, v).apply()
 
+    /** 콜이 이 초 이상 떠 있다가 누름 없이 사라지면 시간 초과 거절로 센다. */
+    var timeoutSec: Int
+        get() = prefs.getInt(K_TIMEOUT, 15)
+        set(v) = prefs.edit().putInt(K_TIMEOUT, v).apply()
+
+    /**
+     * 쿠팡 앱에 지금 보이는 수락률로 맞춘다.
+     * 지금까지의 수락 건수(기준+센 것)는 그대로 두고, 그 건수에서 이 수락률이 되도록 기준을 다시 잡는다.
+     * 센 기록은 기준에 합쳐졌으므로 비운다.
+     */
+    fun calibrate(currentRate: Double) {
+        val r = result()
+        prefs.edit()
+            .putInt(K_LW_ACCEPTED, r.accepted)
+            .putFloat(K_LW_RATE, currentRate.toFloat())
+            .putString(K_EVENTS, "")
+            .apply()
+    }
+
+    var afterAcceptKeywords: String
+        get() = kw(K_AFTER_KW, DEFAULT_AFTER_KW)
+        set(v) = prefs.edit().putString(K_AFTER_KW, v).apply()
+
+    // ── 진단: 자동 세기가 어디서 막히는지 보여 주려고 남기는 값 ──
+    fun diag(key: String, value: String) { prefs.edit().putString(key, value).apply() }
+    fun diag(key: String): String? = prefs.getString(key, null)
+
     var autoCount: Boolean
         get() = prefs.getBoolean(K_AUTO, true)
         set(v) = prefs.edit().putBoolean(K_AUTO, v).apply()
@@ -160,6 +187,14 @@ class Store(context: Context) {
         const val K_DROP_KW = "kw_drop"
         const val K_DONE_KW = "kw_done"
         const val K_BUNDLE = "bundle_mode"
+        const val K_TIMEOUT = "timeout_sec"
+        const val K_AFTER_KW = "kw_after_accept"
+        const val DEFAULT_AFTER_KW = "가게로 이동, 픽업하러, 픽업 이동, 가게 도착, 매장 도착"
+        const val D_SCREEN = "diag_screen"
+        const val D_OFFER = "diag_offer"
+        const val D_CLICK = "diag_click"
+        const val D_RESULT = "diag_result"
+        const val D_OTHER_PKG = "diag_other_pkg"
         const val DEFAULT_FEE_KW = "원"
         const val DEFAULT_TOTAL_KW = "총"
         const val DEFAULT_PICKUP_KW = "픽업, 가게"

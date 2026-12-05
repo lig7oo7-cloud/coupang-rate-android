@@ -201,6 +201,12 @@ class Overlay(private val ctx: Context, private val store: Store) {
         )
     }
 
+    /** 노란 안내 한 줄 (예: 콜 결과를 못 읽어 세지 않았을 때). */
+    fun notice(text: String) {
+        if (root == null) return
+        message(text, Color.argb(235, 190, 120, 0))
+    }
+
     private fun message(text: String, color: Int) {
         handler.removeCallbacksAndMessages(null)
         flashing = true
