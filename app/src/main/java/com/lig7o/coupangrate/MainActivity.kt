@@ -56,34 +56,54 @@ class MainActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeListe
             startActivity(Intent(this, TripsActivity::class.java))
         })
 
-        // 지난주 기준
+        // 기준 (쿠팡 앱 숫자)
         col.addView(Ui.gap(this, 24f))
         val base = Ui.card(this)
-        base.addView(Ui.text(this, "지난주 기록", 22f, bold = true))
-        base.addView(Ui.text(this, "지난주 수락 건수", 18f))
+        base.addView(Ui.text(this, "쿠팡 앱 숫자로 맞추기", 22f, bold = true))
+        base.addView(Ui.text(this,
+            "쿠팡 앱에서 지금 수락률을 보고 그 숫자를 넣으세요. 지금까지 센 것은 그대로 이어서 셉니다. " +
+                "자동 세기가 틀렸을 때도 이걸로 바로잡으면 됩니다.", 16f, color = Ui.GRAY))
+        base.addView(Ui.text(this, "쿠팡 앱에 보이는 지금 수락률 (%)", 18f))
+        val nowRate = Ui.number(this, Store.pct(store.result().rate), decimal = true)
+        base.addView(nowRate)
+        base.addView(Ui.button(this, "이 숫자로 맞추기", Ui.GREEN) {
+            val r = nowRate.text.toString().trim().replace(',', '.').toDoubleOrNull()
+            if (r == null || r <= 0 || r > 100) {
+                toast("수락률은 1~100 사이로 넣어 주세요")
+            } else {
+                store.calibrate(r)
+                toast("${Store.pct(r)}%로 맞췄어요")
+            }
+        })
+
+        base.addView(Ui.gap(this, 16f))
+        base.addView(Ui.text(this, "기준 직접 넣기 (주가 바뀔 때)", 19f, bold = true))
+        base.addView(Ui.text(this,
+            "수락 건수가 클수록 한 콜에 수락률이 덜 움직입니다. 쿠팡이 몇 건을 기준으로 계산하는지 모르면, " +
+                "지난주 수락 건수를 넣어 두고 위의 [맞추기]로 자주 바로잡으세요.", 16f, color = Ui.GRAY))
+        base.addView(Ui.text(this, "기준 수락 건수", 18f))
         val lwAcc = Ui.number(this, store.lastWeekAccepted.toString(), decimal = false)
         base.addView(lwAcc)
-        base.addView(Ui.text(this, "지난주 수락률 (%)", 18f))
+        base.addView(Ui.text(this, "기준 수락률 (%)", 18f))
         val lwRate = Ui.number(this, Store.pct(store.lastWeekRate), decimal = true)
         base.addView(lwRate)
-        base.addView(Ui.button(this, "저장", Ui.BLUE) {
+        base.addView(Ui.button(this, "기준 저장 (센 것은 지움)", Ui.BLUE) {
             val a = lwAcc.text.toString().trim().toIntOrNull()
             val r = lwRate.text.toString().trim().replace(',', '.').toDoubleOrNull()
             if (a == null || a < 0 || r == null || r <= 0 || r > 100) {
                 toast("숫자를 다시 확인해 주세요 (수락률은 1~100)")
             } else {
-                store.lastWeekAccepted = a
-                store.lastWeekRate = r
-                toast("저장했어요")
+                AlertDialog.Builder(this)
+                    .setMessage("기준을 새로 넣으면 지금까지 센 수락·거절은 지웁니다. 계속할까요?")
+                    .setPositiveButton("저장") { _, _ ->
+                        store.lastWeekAccepted = a
+                        store.lastWeekRate = r
+                        store.resetCounts()
+                        toast("저장했어요")
+                    }
+                    .setNegativeButton("취소", null)
+                    .show()
             }
-        })
-        base.addView(Ui.gap(this, 8f))
-        base.addView(Ui.button(this, "새 주 시작 (센 것 모두 지우기)", Ui.GRAY, 18f) {
-            AlertDialog.Builder(this)
-                .setMessage("지금까지 센 수락·거절을 모두 지울까요?\n(지난주 기록은 그대로 둡니다)")
-                .setPositiveButton("지우기") { _, _ -> store.resetCounts(); toast("모두 지웠어요") }
-                .setNegativeButton("취소", null)
-                .show()
         })
         col.addView(base)
 
@@ -185,7 +205,8 @@ class MainActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeListe
         s.addView(Ui.text(this, "자동으로 세기 준비", 22f, bold = true))
         val on = Ui.accessibilityEnabled(this)
         if (on) {
-            s.addView(Ui.text(this, "✅ 자동 세기가 켜져 있어요.\n쿠팡 앱 위에 작은 수락률 표시가 떠요.", 19f, color = Ui.GREEN))
+            s.addView(Ui.text(this, "✅ 접근성 켜져 있음", 19f, color = Ui.GREEN))
+            addDiagnosis(s)
         } else {
             s.addView(Ui.text(this,
                 "아래 순서대로 한 번만 해 주세요.\n\n" +
@@ -258,6 +279,34 @@ class MainActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeListe
             setOnCheckedChangeListener { _, c -> store.bundleMode = c }
         })
     }
+
+    /** 자동 세기가 어느 단계에서 막히는지 한눈에 보여 준다. */
+    private fun addDiagnosis(s: LinearLayout) {
+        s.addView(Ui.text(this, "자동 세기 점검 (쿠팡 콜 한 번 받은 뒤 보세요)", 19f, bold = true))
+        val running = RateAccessibilityService.running
+        val lines = listOf(
+            (if (running) "✅" else "❌") + " 1. 세기 서비스 " +
+                (if (running) "작동 중" else "멈춰 있음 → 접근성에서 스위치를 껐다가 다시 켜 주세요"),
+            mark(Store.D_SCREEN) + " 2. 쿠팡 화면 읽음: " + (store.diag(Store.D_SCREEN) ?: "아직 없음"),
+            mark(Store.D_OFFER) + " 3. 콜 화면 알아봄: " + (store.diag(Store.D_OFFER) ?: "아직 없음"),
+            mark(Store.D_CLICK) + " 4. 누른 버튼 글자: " + (store.diag(Store.D_CLICK) ?: "아직 없음"),
+            mark(Store.D_RESULT) + " 5. 판정: " + (store.diag(Store.D_RESULT) ?: "아직 없음"),
+        )
+        s.addView(Ui.text(this, lines.joinToString("\n"), 16f))
+        val other = store.diag(Store.D_OTHER_PKG)
+        if (store.diag(Store.D_SCREEN) == null && other != null) {
+            val pkg = other.substringAfterLast(' ')
+            s.addView(Ui.text(this,
+                "⚠ 지금 고른 앱(${store.targetPackage})이 아니라 다른 쿠팡 앱($pkg)을 봤어요. " +
+                    "배달 앱이 이것이면 아래 버튼을 누르세요.", 16f, color = Ui.RED))
+            s.addView(Ui.button(this, "이 앱을 읽도록 바꾸기", Ui.BLUE, 18f) {
+                store.targetPackage = pkg
+                toast("바꿨어요. 콜을 한 번 더 받아 보세요")
+            })
+        }
+    }
+
+    private fun mark(key: String) = if (store.diag(key) == null) "⬜" else "✅"
 
     private fun askLocation() {
         val list = mutableListOf(

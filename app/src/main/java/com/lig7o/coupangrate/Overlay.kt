@@ -201,9 +201,10 @@ class Overlay(private val ctx: Context, private val store: Store) {
         )
     }
 
-    /** 잠깐 알림 글자 (자동 시작 등). */
-    fun notice(text: String) {
-        if (root != null) message(text, Color.argb(235, 60, 90, 180))
+    /** 잠깐 알림 글자. warn 이면 노란색 (예: 콜 결과를 못 읽어 세지 않았을 때), 아니면 파란색 (자동 시작 등). */
+    fun notice(text: String, warn: Boolean = false) {
+        if (root == null) return
+        message(text, if (warn) Color.argb(235, 190, 120, 0) else Color.argb(235, 60, 90, 180))
     }
 
     private fun message(text: String, color: Int) {
