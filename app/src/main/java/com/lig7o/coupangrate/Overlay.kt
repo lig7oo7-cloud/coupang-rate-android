@@ -201,6 +201,11 @@ class Overlay(private val ctx: Context, private val store: Store) {
         )
     }
 
+    /** 잠깐 알림 글자 (자동 시작 등). */
+    fun notice(text: String) {
+        if (root != null) message(text, Color.argb(235, 60, 90, 180))
+    }
+
     private fun message(text: String, color: Int) {
         handler.removeCallbacksAndMessages(null)
         flashing = true

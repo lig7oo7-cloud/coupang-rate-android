@@ -19,6 +19,7 @@ class RateAccessibilityService : AccessibilityService(),
     private lateinit var store: Store
     private lateinit var overlay: Overlay
     private lateinit var tracker: OfferTracker
+    private lateinit var autoStart: AutoStart
     private lateinit var parser: com.lig7o.coupangrate.core.OfferParser
     private var lastOffer: OfferSnapshot? = null
     private var lastLearnedOffer = ""
@@ -31,6 +32,7 @@ class RateAccessibilityService : AccessibilityService(),
         running = true
         store = Store(this)
         overlay = Overlay(this, store)
+        autoStart = AutoStart(this, store) { overlay.notice(it) }
         buildTracker()
         store.prefs.registerOnSharedPreferenceChangeListener(this)
         updateOverlay()
@@ -86,6 +88,13 @@ class RateAccessibilityService : AccessibilityService(),
         event ?: return
         val pkg = event.packageName?.toString() ?: return
         if (pkg == packageName) return
+        // 온/오프 감지는 멈춤 상태에서도 한다 (쿠팡에서 온 하면 자동 시작).
+        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) autoStart.onWindow(pkg)
+        if (event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED && isTarget(pkg)) {
+            val t = clickedText(event)
+            if (store.paused && shouldLearn(pkg)) LearnLog.click(this, pkg, t.ifEmpty { "(글자 없음)" } + checkedNote(event))
+            autoStart.onTargetClick(t, event)
+        }
         if (store.paused) return
         val target = isTarget(pkg)
         val learn = shouldLearn(pkg)
@@ -94,7 +103,7 @@ class RateAccessibilityService : AccessibilityService(),
         when (event.eventType) {
             AccessibilityEvent.TYPE_VIEW_CLICKED -> {
                 val text = clickedText(event)
-                if (learn) LearnLog.click(this, pkg, text.ifEmpty { "(글자 없음)" })
+                if (learn) LearnLog.click(this, pkg, text.ifEmpty { "(글자 없음)" } + checkedNote(event))
                 if (target && text.isNotEmpty()) {
                     // 누르기 직전 화면 상태를 먼저 반영한 뒤 클릭을 넘긴다.
                     if (pendingScreenPkg != null) {
@@ -113,6 +122,12 @@ class RateAccessibilityService : AccessibilityService(),
                 handler.postDelayed(screenTask, 250)
             }
         }
+    }
+
+    /** 스위치(온/오프 같은)를 눌렀으면 눌린 뒤 상태를 기록에 붙인다. */
+    private fun checkedNote(event: AccessibilityEvent): String {
+        val checkable = runCatching { event.source?.isCheckable == true }.getOrDefault(false)
+        return if (!checkable) "" else if (event.isChecked) " [스위치 켜짐]" else " [스위치 꺼짐]"
     }
 
     private fun readScreen() {
@@ -184,6 +199,9 @@ class RateAccessibilityService : AccessibilityService(),
                     lastOffer = null
                     overlay.setOffer(null)
                     TripRepo.closeAll(this) // 종료하면 GPS 도 멈춘다
+                    autoStart.cancel()
+                    if (store.shiftActive) store.shiftActive = false
+                    store.lastStopMs = System.currentTimeMillis()
                 }
                 LocationService.sync(this)
                 updateOverlay()
@@ -199,6 +217,7 @@ class RateAccessibilityService : AccessibilityService(),
         handler.removeCallbacksAndMessages(null)
         if (::store.isInitialized) store.prefs.unregisterOnSharedPreferenceChangeListener(this)
         if (::overlay.isInitialized) overlay.hide()
+        if (::autoStart.isInitialized) autoStart.cancel()
         super.onDestroy()
     }
 

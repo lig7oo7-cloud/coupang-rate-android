@@ -123,7 +123,7 @@ class MainActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeListe
         col.addView(Ui.button(this, "앱 종료", Ui.RED, 24f) { exitApp() })
         col.addView(Ui.text(this,
             "종료하면 세기를 멈추고 떠 있는 표시를 숨깁니다. 센 기록은 그대로 남아요. " +
-                "앱 아이콘을 다시 누르면 저절로 다시 셉니다.", 16f, color = Ui.GRAY))
+                "앱 아이콘을 다시 누르거나 쿠팡에서 온(운행 시작)을 하면 저절로 다시 셉니다.", 16f, color = Ui.GRAY))
         col.addView(Ui.gap(this, 30f))
     }
 

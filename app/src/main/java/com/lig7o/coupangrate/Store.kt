@@ -65,6 +65,50 @@ class Store(context: Context) {
         get() = prefs.getBoolean(K_BUNDLE, false)
         set(v) = prefs.edit().putBoolean(K_BUNDLE, v).apply()
 
+    /** 자동 시작 기준: "click" = 온 버튼 누를 때, "screen" = 쿠팡 앱이 화면에 뜰 때 */
+    var startMode: String
+        get() = prefs.getString(K_START_MODE, "click") ?: "click"
+        set(v) = prefs.edit().putString(K_START_MODE, v).apply()
+
+    var onKeywords: String
+        get() = kw(K_ON_KW, DEFAULT_ON_KW)
+        set(v) = prefs.edit().putString(K_ON_KW, v).apply()
+
+    var offKeywords: String
+        get() = kw(K_OFF_KW, DEFAULT_OFF_KW)
+        set(v) = prefs.edit().putString(K_OFF_KW, v).apply()
+
+    /** 쿠팡에서 오프를 누르면 자동으로 멈추기 (기본 끔) */
+    var autoStopOnOff: Boolean
+        get() = prefs.getBoolean(K_AUTO_STOP, false)
+        set(v) = prefs.edit().putBoolean(K_AUTO_STOP, v).apply()
+
+    /** 온 감지 때 같이 켤 앱 패키지들 (순서대로) */
+    var launchApps: List<String>
+        get() = splitKeywords(prefs.getString(K_LAUNCH_APPS, "") ?: "")
+        set(v) = prefs.edit().putString(K_LAUNCH_APPS, v.joinToString(",")).apply()
+
+    /** 같이 켤 앱을 다 연 뒤 쿠팡 앱을 다시 앞으로 */
+    var returnToTarget: Boolean
+        get() = prefs.getBoolean(K_RETURN, true)
+        set(v) = prefs.edit().putBoolean(K_RETURN, v).apply()
+
+    /** 이번 운행에서 이미 자동 시작했는지 (오프·앱 종료 때 풀림) */
+    var shiftActive: Boolean
+        get() = prefs.getBoolean(K_SHIFT, false)
+        set(v) = prefs.edit().putBoolean(K_SHIFT, v).putLong(K_SHIFT_MS, System.currentTimeMillis()).apply()
+
+    val shiftStartMs: Long get() = prefs.getLong(K_SHIFT_MS, 0)
+
+    /** '온' 버튼을 한 번이라도 잡았는지 (안내용) */
+    var onSeen: Boolean
+        get() = prefs.getBoolean(K_ON_SEEN, false)
+        set(v) = prefs.edit().putBoolean(K_ON_SEEN, v).apply()
+
+    var lastStopMs: Long
+        get() = prefs.getLong(K_STOP_MS, 0)
+        set(v) = prefs.edit().putLong(K_STOP_MS, v).apply()
+
     var autoCount: Boolean
         get() = prefs.getBoolean(K_AUTO, true)
         set(v) = prefs.edit().putBoolean(K_AUTO, v).apply()
@@ -160,6 +204,18 @@ class Store(context: Context) {
         const val K_DROP_KW = "kw_drop"
         const val K_DONE_KW = "kw_done"
         const val K_BUNDLE = "bundle_mode"
+        const val K_START_MODE = "start_mode"
+        const val K_ON_KW = "kw_on"
+        const val K_OFF_KW = "kw_off"
+        const val K_AUTO_STOP = "auto_stop_on_off"
+        const val K_LAUNCH_APPS = "launch_apps"
+        const val K_RETURN = "return_to_target"
+        const val K_SHIFT = "shift_active"
+        const val K_SHIFT_MS = "shift_ms"
+        const val K_ON_SEEN = "on_seen"
+        const val K_STOP_MS = "stop_ms"
+        const val DEFAULT_ON_KW = "온, ON, 운행 시작, 운행시작, 배달 시작, 업무 시작, 출근"
+        const val DEFAULT_OFF_KW = "오프, OFF, 운행 종료, 운행종료, 배달 종료, 업무 종료, 퇴근"
         const val DEFAULT_FEE_KW = "원"
         const val DEFAULT_TOTAL_KW = "총"
         const val DEFAULT_PICKUP_KW = "픽업, 가게"

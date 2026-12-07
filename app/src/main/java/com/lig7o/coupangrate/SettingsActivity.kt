@@ -5,6 +5,9 @@ import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.widget.CheckBox
+import android.widget.RadioButton
+import android.widget.RadioGroup
 import android.widget.TextView
 import android.widget.Toast
 
@@ -47,6 +50,7 @@ object Apps {
 class SettingsActivity : Activity() {
     private lateinit var store: Store
     private lateinit var pkgText: TextView
+    private lateinit var appsText: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -116,6 +120,9 @@ class SettingsActivity : Activity() {
         col.addView(kw)
 
         col.addView(Ui.gap(this, 20f))
+        col.addView(autoStartCard())
+
+        col.addView(Ui.gap(this, 20f))
         col.addView(Ui.text(this,
             "이 앱은 쿠팡 앱 화면의 글자를 읽기만 합니다. 버튼을 대신 누르지 않고, 읽은 내용과 위치를 인터넷으로 보내지 않습니다. 위치는 배달 중에만 폰 안에 기록합니다.",
             15f, color = Ui.GRAY))
@@ -129,6 +136,98 @@ class SettingsActivity : Activity() {
             packageManager.getApplicationLabel(packageManager.getApplicationInfo(p, 0)).toString()
         }.getOrNull()
         pkgText.text = if (label != null) "✅ $label\n($p)" else "⚠ 이 폰에서 찾지 못한 앱\n($p)\n아래 버튼으로 골라 주세요."
+    }
+
+    /** 쿠팡에서 온 하면 자동 시작 + 같이 켤 앱 */
+    private fun autoStartCard() = Ui.card(this, 0xFFE3F2FD.toInt()).apply {
+        addView(Ui.text(this@SettingsActivity, "쿠팡 켜면 자동 시작", 21f, bold = true))
+        addView(Ui.text(this@SettingsActivity,
+            "[앱 종료]로 멈춰 있어도, 쿠팡에서 온(운행 시작)을 하면 저절로 다시 세고 떠 있는 표시가 나와요. " +
+                "한 번 켜지면 오프나 앱 종료 전까지는 다시 켜지 않아요.", 16f, color = Ui.GRAY))
+        val group = RadioGroup(this@SettingsActivity)
+        val byClick = RadioButton(this@SettingsActivity).apply {
+            id = 101; text = "쿠팡에서 '온' 버튼을 누를 때 (추천)"; textSize = 18f
+        }
+        val byScreen = RadioButton(this@SettingsActivity).apply {
+            id = 102; text = "쿠팡 앱이 화면에 뜰 때"; textSize = 18f
+        }
+        group.addView(byClick); group.addView(byScreen)
+        group.check(if (store.startMode == "screen") 102 else 101)
+        group.setOnCheckedChangeListener { _, id -> store.startMode = if (id == 102) "screen" else "click" }
+        addView(group)
+        if (store.startMode == "click" && !store.onSeen) {
+            addView(Ui.text(this@SettingsActivity,
+                "아직 쿠팡의 '온' 버튼을 한 번도 잡지 못했어요. 온을 눌러도 안 켜지면 " +
+                    "'쿠팡 앱이 화면에 뜰 때'로 바꾸거나, 화면 배우기를 켜고 온을 누른 기록을 보내 주세요.",
+                16f, color = Ui.RED))
+        }
+        addView(Ui.text(this@SettingsActivity, "'온' 버튼 글자", 17f))
+        val on = Ui.field(this@SettingsActivity, store.onKeywords)
+        addView(on)
+        addView(Ui.text(this@SettingsActivity, "'오프' 버튼 글자", 17f))
+        val off = Ui.field(this@SettingsActivity, store.offKeywords)
+        addView(off)
+        addView(Ui.row(this@SettingsActivity,
+            Ui.button(this@SettingsActivity, "글자 저장", Ui.GREEN, 18f) {
+                store.onKeywords = on.text.toString(); store.offKeywords = off.text.toString()
+                toast("저장했어요")
+            },
+            Ui.button(this@SettingsActivity, "처음 값으로", Ui.GRAY, 18f) {
+                on.setText(Store.DEFAULT_ON_KW); off.setText(Store.DEFAULT_OFF_KW)
+            },
+        ))
+        addView(CheckBox(this@SettingsActivity).apply {
+            text = "쿠팡에서 오프를 누르면 자동으로 멈추기"; textSize = 17f
+            isChecked = store.autoStopOnOff
+            setOnCheckedChangeListener { _, c -> store.autoStopOnOff = c }
+        })
+
+        addView(Ui.gap(this@SettingsActivity, 12f))
+        addView(Ui.text(this@SettingsActivity, "같이 켤 앱", 19f, bold = true))
+        appsText = Ui.text(this@SettingsActivity, "", 17f)
+        addView(appsText)
+        showLaunchApps()
+        addView(Ui.button(this@SettingsActivity, "같이 켤 앱 고르기", Ui.BLUE, 18f) { pickLaunchApps() })
+        addView(CheckBox(this@SettingsActivity).apply {
+            text = "다 켠 뒤 쿠팡 앱을 다시 앞으로"; textSize = 17f
+            isChecked = store.returnToTarget
+            setOnCheckedChangeListener { _, c -> store.returnToTarget = c }
+        })
+        addView(Ui.text(this@SettingsActivity,
+            "자동으로 안 열리는 앱은 알림이 떠요. 알림을 누르면 열려요.", 15f, color = Ui.GRAY))
+    }
+
+    private fun label(pkg: String) = runCatching {
+        packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
+    }.getOrDefault(pkg)
+
+    private fun showLaunchApps() {
+        val list = store.launchApps
+        appsText.text = if (list.isEmpty()) "아직 없음" else
+            list.mapIndexed { i, p -> "${i + 1}. ${label(p)}" }.joinToString("\n")
+    }
+
+    private fun pickLaunchApps() {
+        val apps = Apps.launchable(this).filter { it.pkg != store.targetPackage }
+            .sortedByDescending { AutoStart.recommended(it.label, it.pkg) }
+        val chosen = store.launchApps.toMutableList()
+        val names = apps.map {
+            (if (AutoStart.recommended(it.label, it.pkg)) "★ 추천 " else "") + it.label
+        }.toTypedArray()
+        val checked = apps.map { it.pkg in chosen }.toBooleanArray()
+        AlertDialog.Builder(this)
+            .setTitle("같이 켤 앱 (누른 순서대로 켜요)")
+            .setMultiChoiceItems(names, checked) { _, i, c ->
+                val p = apps[i].pkg
+                if (c) { if (p !in chosen) chosen += p } else chosen.remove(p)
+            }
+            .setPositiveButton("저장") { _, _ ->
+                store.launchApps = chosen
+                showLaunchApps()
+                toast("저장했어요")
+            }
+            .setNegativeButton("취소", null)
+            .show()
     }
 
     private fun pickApp() {
