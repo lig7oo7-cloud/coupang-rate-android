@@ -163,6 +163,8 @@ class MainActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeListe
 
     override fun onResume() {
         super.onResume()
+        // 앱을 열 때마다 보관 기간이 지난 주소·주문번호·기록을 정리한다.
+        Cleanup.run(this)
         // 앱을 열면 자동으로 다시 시작한다.
         if (store.paused) store.paused = false
         store.prefs.registerOnSharedPreferenceChangeListener(this)

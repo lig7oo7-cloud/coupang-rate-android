@@ -46,6 +46,13 @@ class RateAccessibilityService : AccessibilityService(),
     @Volatile private var pendingScreenPkg: String? = null
     private val screenTask = Runnable { collectInBackground() }
 
+    private val cleanupTask = object : Runnable {
+        override fun run() {
+            runCatching { Cleanup.maybeRun(this@RateAccessibilityService) }
+            handler.postDelayed(this, 6 * 60 * 60 * 1000L)
+        }
+    }
+
     private val powerReceiver = object : BroadcastReceiver() {
         override fun onReceive(c: Context?, i: Intent?) {
             val on = getSystemService(PowerManager::class.java).isPowerSaveMode
@@ -70,6 +77,8 @@ class RateAccessibilityService : AccessibilityService(),
             updateOverlay()
             LocationService.sync(this)
             store.diag(Store.D_CONNECTED, clock() + " 연결됨")
+            // 하루 한 번 보관 기간 정리 (6시간마다 확인)
+            handler.post(cleanupTask)
             val f = IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
             if (android.os.Build.VERSION.SDK_INT >= 33) registerReceiver(powerReceiver, f, RECEIVER_NOT_EXPORTED)
             else registerReceiver(powerReceiver, f)

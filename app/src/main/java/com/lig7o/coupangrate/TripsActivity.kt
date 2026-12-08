@@ -18,6 +18,8 @@ class TripsActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeList
     private lateinit var store: Store
     private lateinit var totalBox: TextView
     private lateinit var listBox: LinearLayout
+    private lateinit var search: EditText
+    private val dayFmt = SimpleDateFormat("M월 d일 (E)", Locale.KOREA)
     private val timeFmt = SimpleDateFormat("M/d HH:mm", Locale.KOREA)
     private val hmFmt = SimpleDateFormat("HH:mm", Locale.KOREA)
 
@@ -39,7 +41,19 @@ class TripsActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeList
             Ui.button(this, "돌아가기", Ui.GRAY, 18f) { finish() },
         ))
         col.addView(Ui.text(this,
-            "빨간 차이 = 실제로 더 많이 달림. 한 건을 누르면 고치거나 지울 수 있어요.", 15f, color = Ui.GRAY))
+            "빨간 차이 = 실제로 더 많이 달림. 한 건을 누르면 고치거나 지울 수 있어요." +
+                " 가게·주소·주문번호는 ${store.retentionDays}일 보관 뒤 저절로 지워져요.", 15f, color = Ui.GRAY))
+        // 주소·주문번호·가게 이름으로 찾기
+        search = Ui.field(this, "").apply {
+            hint = "🔍 주소 · 주문번호 · 가게 이름으로 찾기"
+            textSize = 20f
+            addTextChangedListener(object : android.text.TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                override fun afterTextChanged(s: android.text.Editable?) = refresh()
+            })
+        }
+        col.addView(search)
         listBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         col.addView(listBox)
     }
@@ -79,24 +93,42 @@ class TripsActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeList
             listBox.addView(Ui.text(this, "\n아직 기록이 없어요. 쿠팡에서 콜을 수락하면 여기에 쌓여요.", 18f, color = Ui.GRAY))
             return
         }
-        for (t in all.take(300)) {
-            listBox.addView(Ui.gap(this, 10f))
+        val q = search.text.toString().trim()
+        val shown = all.filter {
+            com.lig7o.coupangrate.core.Retention.matches(q, it.pickupAddr, it.dropAddr, it.orderNo, it.storeName)
+        }
+        if (shown.isEmpty()) {
+            listBox.addView(Ui.text(this, "\n'$q' 로 찾은 배달이 없어요.", 18f, color = Ui.GRAY))
+            return
+        }
+        // 날짜별로 묶어서 보여 준다 (오늘 / 어제 / 날짜)
+        var lastDay = ""
+        for (t in shown.take(300)) {
+            val day = dayLabel(t.startMs)
+            if (day != lastDay) {
+                lastDay = day
+                listBox.addView(Ui.gap(this, 16f))
+                listBox.addView(Ui.text(this, "📅 $day", 22f, bold = true, color = Ui.BLUE))
+            }
+            listBox.addView(Ui.gap(this, 8f))
             listBox.addView(tripCard(t))
         }
     }
 
     private fun tripCard(t: Trip): LinearLayout {
         val card = Ui.card(this, if (t.open) 0xFFFFF8E1.toInt() else 0xFFF1F3F4.toInt())
-        val time = timeFmt.format(Date(t.startMs)) +
+        val time = hmFmt.format(Date(t.startMs)) +
             (t.endMs?.let { " ~ " + hmFmt.format(Date(it)) } ?: "  🚗 진행 중")
-        card.addView(Ui.text(this, time, 16f, color = Ui.GRAY))
-        val where = listOfNotNull(
-            t.orderNo?.let { "주문번호 $it" },
-            t.storeName?.let { "🏪 $it" },
-            t.pickupAddr?.let { "픽업: $it" },
-            t.dropAddr?.let { "배달: $it" },
-        )
-        if (where.isNotEmpty()) card.addView(Ui.text(this, where.joinToString("\n"), 16f))
+        card.addView(Ui.text(this, time, 20f, bold = true))
+        // 배달 실수 확인용: 주문번호·가게·주소를 크게
+        t.orderNo?.let { card.addView(Ui.text(this, "주문번호 $it", 24f, bold = true, color = Ui.RED)) }
+        t.storeName?.let { card.addView(Ui.text(this, "🏪 $it", 20f, bold = true)) }
+        t.pickupAddr?.let { card.addView(Ui.text(this, "픽업: $it", 19f)) }
+        t.dropAddr?.let { card.addView(Ui.text(this, "배달: $it", 21f, bold = true)) }
+        if (t.orderNo == null && t.storeName == null && t.pickupAddr == null && t.dropAddr == null &&
+            com.lig7o.coupangrate.core.Retention.expired(t.startMs, System.currentTimeMillis(), store.retentionDays)) {
+            card.addView(Ui.text(this, "(보관 기간이 지나 주소·주문번호는 지웠어요)", 15f, color = Ui.GRAY))
+        }
         card.addView(Ui.text(this,
             (t.fee?.let { TripRepo.won(it) + "원" } ?: "금액 ?") +
                 " · 쿠팡 ${t.coupangKm?.let { TripRepo.km(it) + "km" } ?: "?"}" +
@@ -115,6 +147,15 @@ class TripsActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeList
             "원/km: 쿠팡 기준 ${wc?.let { TripRepo.won(it) } ?: "-"} · 실제 기준 ${wr?.let { TripRepo.won(it) } ?: "-"}", 17f))
         card.setOnClickListener { edit(t) }
         return card
+    }
+
+    private fun dayLabel(ms: Long): String {
+        val today = TripRepo.startOfToday()
+        return when {
+            ms >= today -> "오늘 · " + dayFmt.format(Date(ms))
+            ms >= today - com.lig7o.coupangrate.core.Retention.DAY_MS -> "어제 · " + dayFmt.format(Date(ms))
+            else -> dayFmt.format(Date(ms))
+        }
     }
 
     private fun edit(t: Trip) {

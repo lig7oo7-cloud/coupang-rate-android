@@ -144,6 +144,22 @@ object TripRepo {
         return list[i]
     }
 
+    /** 보관 기간이 지난 (끝난) 배달의 가게 이름·주소·주문번호를 지운다. 지운 건수. */
+    @Synchronized
+    fun scrubOld(ctx: Context, days: Int, now: Long = System.currentTimeMillis()): Int {
+        val list = load(ctx)
+        var n = 0
+        for (i in list.indices) {
+            val t = list[i]
+            if (t.open || !com.lig7o.coupangrate.core.Retention.expired(t.startMs, now, days)) continue
+            if (t.storeName == null && t.pickupAddr == null && t.dropAddr == null && t.orderNo == null) continue
+            list[i] = t.copy(storeName = null, pickupAddr = null, dropAddr = null, orderNo = null)
+            n++
+        }
+        if (n > 0) save(ctx)
+        return n
+    }
+
     /** 가게 이름이 같은 진행 중 배달을 마감한다 (없으면 가장 오래된 것). */
     @Synchronized
     fun closeByStore(ctx: Context, storeName: String, now: Long = System.currentTimeMillis()): Trip? {

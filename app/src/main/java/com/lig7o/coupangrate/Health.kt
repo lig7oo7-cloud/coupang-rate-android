@@ -33,6 +33,18 @@ object DiagLog {
         }
     }
 
+    /** 보관 기간이 지난 줄을 지운다. 지운 바이트 수. */
+    @Synchronized
+    fun purgeOld(ctx: Context, days: Int, now: Long = System.currentTimeMillis()): Long {
+        val f = file(ctx)
+        if (!f.exists()) return 0
+        val before = f.length()
+        val kept = com.lig7o.coupangrate.core.Retention.filterLog(f.readText(), now, days)
+        if (kept.length.toLong() == before) return 0
+        f.writeText(kept)
+        return before - f.length()
+    }
+
     fun error(ctx: Context, where: String, t: Throwable) {
         val sw = StringWriter()
         t.printStackTrace(PrintWriter(sw))

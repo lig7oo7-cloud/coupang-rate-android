@@ -161,6 +161,9 @@ class SettingsActivity : Activity() {
         col.addView(kw)
 
         col.addView(Ui.gap(this, 20f))
+        col.addView(retentionCard())
+
+        col.addView(Ui.gap(this, 20f))
         col.addView(autoStartCard())
 
         col.addView(Ui.gap(this, 20f))
@@ -177,6 +180,34 @@ class SettingsActivity : Activity() {
             packageManager.getApplicationLabel(packageManager.getApplicationInfo(p, 0)).toString()
         }.getOrNull()
         pkgText.text = if (label != null) "✅ $label\n($p)" else "⚠ 이 폰에서 찾지 못한 앱\n($p)\n아래 버튼으로 골라 주세요."
+    }
+
+    /** 보관 기간: 지난 배달의 가게·주소·주문번호와 기록 줄을 자동으로 지운다. */
+    private fun retentionCard() = Ui.card(this, 0xFFFFF3E0.toInt()).apply {
+        val ctx = this@SettingsActivity
+        addView(Ui.text(ctx, "보관 기간 ${store.retentionDays}일", 21f, bold = true))
+        addView(Ui.text(ctx,
+            "배달 기록의 가게 이름·주소·주문번호와 화면 배우기·진단 기록은 이 기간이 지나면 저절로 지워요. " +
+                "금액·거리·시간은 통계로 남겨요. (1~7일)", 16f, color = Ui.GRAY))
+        val days = Ui.number(ctx, store.retentionDays.toString(), decimal = false)
+        addView(days)
+        addView(Ui.row(ctx,
+            Ui.button(ctx, "기간 저장", Ui.GREEN, 18f) {
+                val d = days.text.toString().trim().toIntOrNull()
+                if (d == null || d !in 1..7) toast("1~7 사이 숫자로 넣어 주세요")
+                else { store.retentionDays = d; toast("보관 기간 ${d}일로 바꿨어요"); recreate() }
+            },
+            Ui.button(ctx, "지금 지우기", Ui.RED, 18f) {
+                AlertDialog.Builder(ctx)
+                    .setMessage("${store.retentionDays}일 지난 가게 이름·주소·주문번호와 기록을 지금 지울까요?")
+                    .setPositiveButton("지우기") { _, _ ->
+                        val r = Cleanup.run(ctx)
+                        toast("배달 ${r.trips}건 주소·주문번호, 기록 ${(r.learnBytes + r.diagBytes) / 1024}KB 지웠어요")
+                    }
+                    .setNegativeButton("취소", null)
+                    .show()
+            },
+        ))
     }
 
     /** 쿠팡에서 온 하면 자동 시작 + 같이 켤 앱 */

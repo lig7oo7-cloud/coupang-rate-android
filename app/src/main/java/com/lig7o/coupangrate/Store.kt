@@ -181,6 +181,12 @@ class Store(context: Context) {
         e.putInt("kw_version", KW_VERSION).apply()
     }
 
+    /** 개인정보(가게·주소·주문번호)와 기록 보관 기간 (1~7일, 기본 3일). */
+    var retentionDays: Int
+        get() = com.lig7o.coupangrate.core.Retention.clampDays(
+            prefs.getInt("retention_days", com.lig7o.coupangrate.core.Retention.DEFAULT_DAYS))
+        set(v) = prefs.edit().putInt("retention_days", com.lig7o.coupangrate.core.Retention.clampDays(v)).apply()
+
     var autoCount: Boolean
         get() = prefs.getBoolean(K_AUTO, true)
         set(v) = prefs.edit().putBoolean(K_AUTO, v).apply()

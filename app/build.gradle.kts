@@ -12,7 +12,7 @@ android {
         minSdk = 26
         targetSdk = 36
         versionCode = (System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1)
-        versionName = "1.5." + (System.getenv("GITHUB_RUN_NUMBER") ?: "0")
+        versionName = "1.6." + (System.getenv("GITHUB_RUN_NUMBER") ?: "0")
     }
 
     // 공개 저장소에 둔 고정 키(비밀 아님). 매번 같은 키로 서명해야 새 버전을 덮어 설치할 수 있다.
