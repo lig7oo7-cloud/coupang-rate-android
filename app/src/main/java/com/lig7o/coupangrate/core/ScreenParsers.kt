@@ -22,15 +22,15 @@ class OrderNoParser(
         return lines.firstOrNull { isStandaloneCode(it) }
     }
 
-    /** 화면에 보이는 서로 다른 주문번호 (배달목록 전체 화면은 여러 개라서 한 배달에 넣으면 안 된다). */
-    fun allCodes(texts: List<String>): Set<String> =
-        texts.map { it.trim() }.filter { isStandaloneCode(it) }.toSet()
-
     companion object {
         private val CODE_IN = Regex("(?<![0-9A-Za-z])[0-9A-Z]{6}(?![0-9A-Za-z])")
         private val CODE_ONLY = Regex("[0-9A-Z]{6}")
 
         /** 영문과 숫자가 섞인 6자리 한 칸 (예: 9ZQX1A). 숫자만 6자리는 키워드가 있을 때만 본다. */
+        /** 화면에 보이는 서로 다른 주문번호 (배달목록 전체 화면은 여러 개라서 한 배달에 넣으면 안 된다). */
+        fun allCodes(texts: List<String>): Set<String> =
+            texts.map { it.trim() }.filter { isStandaloneCode(it) }.toSet()
+
         fun isStandaloneCode(s: String): Boolean =
             CODE_ONLY.matches(s) && s.any { it.isDigit() } && s.any { it.isLetter() }
     }
