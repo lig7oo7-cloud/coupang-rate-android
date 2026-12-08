@@ -151,6 +151,7 @@ class TripsActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeList
         val time = hmFmt.format(Date(t.startMs)) +
             (t.endMs?.let { " ~ " + hmFmt.format(Date(it)) } ?: "  🚗 진행 중")
         card.addView(Ui.text(this, time, 20f, bold = true))
+        t.endReason?.takeIf { it != "완료 화면" }?.let { card.addView(Ui.text(this, "(마감: $it)", 14f, color = Ui.GRAY)) }
         // 배달 실수 확인용: 주문번호·가게·주소를 크게
         t.orderNo?.let { card.addView(Ui.text(this, "주문번호 $it", 24f, bold = true, color = Ui.RED)) }
         t.storeName?.let { card.addView(Ui.text(this, "🏪 $it", 20f, bold = true)) }

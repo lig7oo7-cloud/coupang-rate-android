@@ -22,8 +22,11 @@ private const val EPSILON = 1e-9
 fun compute(lastWeekAccepted: Int, lastWeekRate: Double, accepts: Int, rejects: Int): RateResult {
     val lastWeekOffered = if (lastWeekAccepted == 0) 0 else
         floor(lastWeekAccepted / (lastWeekRate / 100) + 0.5).toInt()
-    val offered = lastWeekOffered + accepts + rejects
-    val accepted = lastWeekAccepted + accepts
+    return fromCounts(lastWeekAccepted + accepts, lastWeekOffered + accepts + rejects)
+}
+
+/** 수락 건수와 받은 콜 수로 바로 계산한다 (2주 합산 계산에서 쓴다). */
+fun fromCounts(accepted: Int, offered: Int): RateResult {
     val rate = if (offered == 0) 0.0 else accepted.toDouble() / offered * 100
 
     val floorPercent = floor(rate + EPSILON).toInt()

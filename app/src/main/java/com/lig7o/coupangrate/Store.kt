@@ -3,6 +3,7 @@ package com.lig7o.coupangrate
 import android.content.Context
 import android.content.SharedPreferences
 import com.lig7o.coupangrate.core.CoupangDefaults
+import com.lig7o.coupangrate.core.WeekCalc
 import com.lig7o.coupangrate.core.RateResult
 import com.lig7o.coupangrate.core.compute
 import java.util.Calendar
@@ -115,18 +116,73 @@ class Store(context: Context) {
         get() = prefs.getInt(K_TIMEOUT, 15)
         set(v) = prefs.edit().putInt(K_TIMEOUT, v).apply()
 
+    // ── 2주 합산 수락률 (지난주 + 이번주) ──
+    private fun migrateWeeks() {
+        if (prefs.getBoolean("weeks_v2", false)) return
+        // 예전 설정(지난주 수락 건수 + 수락률)을 지난주 수락·거절 건수로 옮긴다.
+        val a = prefs.getInt(K_LW_ACCEPTED, 189)
+        val r = prefs.getFloat(K_LW_RATE, 75f).toDouble()
+        prefs.edit()
+            .putInt(K_PREV_A, a).putInt(K_PREV_R, WeekCalc.rejectsFromRate(a, r))
+            .putLong(K_WEEK_START, WeekCalc.weekStart(System.currentTimeMillis(), weekStartDay))
+            .putBoolean("weeks_v2", true).apply()
+    }
+
+    /** 한 주가 시작하는 요일 (Calendar.WEDNESDAY 등). 기본 수요일 0시. */
+    var weekStartDay: Int
+        get() = prefs.getInt(K_WEEK_DAY, WeekCalc.DEFAULT_START_DAY)
+        set(v) = prefs.edit().putInt(K_WEEK_DAY, v).apply()
+
+    /** 묶음 콜(주문 여러 건)을 콜 1번으로 셀지(false, 기본) 주문 수만큼 셀지(true). */
+    var bundleCountsEach: Boolean
+        get() = prefs.getBoolean("bundle_counts_each", false)
+        set(v) = prefs.edit().putBoolean("bundle_counts_each", v).apply()
+
+    var lastWeekCounts: WeekCalc.Counts
+        get() { migrateWeeks(); return WeekCalc.Counts(prefs.getInt(K_PREV_A, 0), prefs.getInt(K_PREV_R, 0)) }
+        set(v) { migrateWeeks(); prefs.edit().putInt(K_PREV_A, v.accepted).putInt(K_PREV_R, v.rejected).apply() }
+
+    /** 이번주 중 이 앱이 세기 전 몫 (직접 넣거나 [쿠팡 숫자로 맞추기]로 정해짐). */
+    var thisWeekBase: WeekCalc.Counts
+        get() = WeekCalc.Counts(prefs.getInt(K_BASE_A, 0), prefs.getInt(K_BASE_R, 0))
+        set(v) = prefs.edit().putInt(K_BASE_A, v.accepted).putInt(K_BASE_R, v.rejected).apply()
+
+    fun weekStartMs(): Long { migrateWeeks(); return prefs.getLong(K_WEEK_START, 0) }
+
+    /** 주가 바뀌었으면 이번주 → 지난주로 넘기고 이번주는 0부터. 넘겼으면 true. */
+    fun rolloverIfNeeded(now: Long = System.currentTimeMillis()): Boolean {
+        migrateWeeks()
+        val stored = prefs.getLong(K_WEEK_START, 0)
+        val newStart = WeekCalc.weekStart(now, weekStartDay)
+        if (stored == newStart) return false
+        val thisWeek = countsSince(stored, newStart) + thisWeekBase
+        val (prev, reset) = WeekCalc.rollover(stored, newStart, lastWeekCounts, thisWeek)
+        val e = prefs.edit().putLong(K_WEEK_START, newStart)
+        if (reset) e.putInt(K_PREV_A, prev.accepted).putInt(K_PREV_R, prev.rejected)
+            .putInt(K_BASE_A, 0).putInt(K_BASE_R, 0)
+        e.apply()
+        return reset
+    }
+
+    private fun countsSince(from: Long, until: Long = Long.MAX_VALUE): WeekCalc.Counts {
+        val ev = events().filter { it.timeMs >= from && it.timeMs < until }
+        return WeekCalc.Counts(ev.count { it.accept }, ev.count { !it.accept })
+    }
+
+    /** 이번주 = 앱 깔기 전 몫 + 이번주에 센 것. */
+    fun thisWeekCounts(): WeekCalc.Counts { rolloverIfNeeded(); return thisWeekBase + countsSince(weekStartMs()) }
+
+    /** 이번주 중 이 앱이 센 것만. */
+    fun thisWeekCounted(): WeekCalc.Counts { rolloverIfNeeded(); return countsSince(weekStartMs()) }
+
     /**
-     * 쿠팡 앱에 지금 보이는 수락률로 맞춘다.
-     * 지금까지의 수락 건수(기준+센 것)는 그대로 두고, 그 건수에서 이 수락률이 되도록 기준을 다시 잡는다.
-     * 센 기록은 기준에 합쳐졌으므로 비운다.
+     * 쿠팡 앱에 지금 보이는 수락률(2주 합산)로 맞춘다: 이번주 '앱 깔기 전 몫'에 수락이나 거절을 더한다.
+     * 지난주와 이번주에 센 것은 그대로 둔다.
      */
     fun calibrate(currentRate: Double) {
-        val r = result()
-        prefs.edit()
-            .putInt(K_LW_ACCEPTED, r.accepted)
-            .putFloat(K_LW_RATE, currentRate.toFloat())
-            .putString(K_EVENTS, "")
-            .apply()
+        val total = lastWeekCounts + thisWeekCounts()
+        val add = WeekCalc.calibrate(total.accepted, total.offered, currentRate)
+        thisWeekBase = thisWeekBase + add
     }
 
     var afterRejectKeywords: String
@@ -246,10 +302,7 @@ class Store(context: Context) {
 
     fun resetCounts() = saveEvents(emptyList())
 
-    fun result(): RateResult {
-        val ev = events()
-        return compute(lastWeekAccepted, lastWeekRate, ev.count { it.accept }, ev.count { !it.accept })
-    }
+    fun result(): RateResult = WeekCalc.result(lastWeekCounts, thisWeekCounts())
 
     fun todayCounts(now: Long = System.currentTimeMillis()): Pair<Int, Int> {
         val cal = Calendar.getInstance().apply {
@@ -264,6 +317,12 @@ class Store(context: Context) {
     companion object {
         const val K_LW_ACCEPTED = "lw_accepted"
         const val K_LW_RATE = "lw_rate"
+        const val K_PREV_A = "prev_week_accepted"
+        const val K_PREV_R = "prev_week_rejected"
+        const val K_BASE_A = "this_week_base_accepted"
+        const val K_BASE_R = "this_week_base_rejected"
+        const val K_WEEK_START = "week_start_ms"
+        const val K_WEEK_DAY = "week_start_day"
         const val K_PACKAGE = "target_package"
         const val K_OFFER_KW = "kw_offer"
         const val K_ACCEPT_KW = "kw_accept"

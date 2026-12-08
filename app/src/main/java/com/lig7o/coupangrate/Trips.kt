@@ -31,6 +31,8 @@ data class Trip(
     val bundleSize: Int? = null,
     val bundleFee: Int? = null,
     val bundleKm: Double? = null,
+    /** 어떻게 끝났는지 (완료 화면 / 대기 화면으로 돌아옴 / 직접 [완료] …). */
+    val endReason: String? = null,
 ) {
     val open get() = endMs == null
 }
@@ -86,7 +88,7 @@ object TripRepo {
     @Synchronized
     fun start(ctx: Context, offer: OfferSnapshot?, closePrevious: Boolean, now: Long = System.currentTimeMillis()): Trip {
         val list = load(ctx)
-        if (closePrevious) closeAllLocked(ctx, now)
+        if (closePrevious) closeAllLocked(ctx, now, "다음 콜 수락")
         val bundle = offer?.bundle
         if (bundle != null && bundle.size >= 2) {
             // 묶음 콜: 주문마다 한 건씩. 같은 묶음 번호로 묶고, 쿠팡 거리·합계 금액은 묶음에 둔다.
@@ -122,7 +124,7 @@ object TripRepo {
             val t = list[i]
             if (!t.open) continue
             if (p.timeMs - t.startMs > MAX_OPEN_MS) {
-                list[i] = finish(ctx, t, t.startMs + MAX_OPEN_MS); changed = true; continue
+                list[i] = finish(ctx, t, t.startMs + MAX_OPEN_MS, "3시간 넘음"); changed = true; continue
             }
             val pts = points(ctx, t.id)
             pts += p
@@ -144,20 +146,20 @@ object TripRepo {
             }.toMutableList()
         }
 
-    private fun finish(ctx: Context, t: Trip, endMs: Long): Trip {
+    private fun finish(ctx: Context, t: Trip, endMs: Long, reason: String): Trip {
         val pts = points(ctx, t.id)
         pointCache.remove(t.id)
         pointFile(ctx, t.id).delete()
-        return t.copy(endMs = endMs, realKm = CoreBridge.drivenKm(pts), points = pts.size)
+        return t.copy(endMs = endMs, realKm = CoreBridge.drivenKm(pts), points = pts.size, endReason = reason)
     }
 
     /** 가장 먼저 시작한 진행 중 기록 하나를 마감한다. */
     @Synchronized
-    fun closeOldest(ctx: Context, now: Long = System.currentTimeMillis()): Trip? {
+    fun closeOldest(ctx: Context, now: Long = System.currentTimeMillis(), reason: String = "직접 [완료]"): Trip? {
         val list = load(ctx)
         val i = list.indexOfFirst { it.open }
         if (i < 0) return null
-        list[i] = finish(ctx, list[i], now)
+        list[i] = finish(ctx, list[i], now, reason)
         save(ctx)
         return list[i]
     }
@@ -186,20 +188,22 @@ object TripRepo {
             (it.storeName == storeName || it.storeName.contains(storeName) || storeName.contains(it.storeName)) }
             .takeIf { it >= 0 } ?: list.indexOfFirst { it.open }
         if (i < 0) return null
-        list[i] = finish(ctx, list[i], now)
+        list[i] = finish(ctx, list[i], now, "완료 화면")
         save(ctx)
         return list[i]
     }
 
     @Synchronized
-    fun closeAll(ctx: Context, now: Long = System.currentTimeMillis()) {
-        if (closeAllLocked(ctx, now)) save(ctx)
+    fun closeAll(ctx: Context, now: Long = System.currentTimeMillis(), reason: String = "앱 종료"): Int {
+        val n = load(ctx).count { it.open }
+        if (closeAllLocked(ctx, now, reason)) save(ctx)
+        return n
     }
 
-    private fun closeAllLocked(ctx: Context, now: Long): Boolean {
+    private fun closeAllLocked(ctx: Context, now: Long, reason: String): Boolean {
         val list = load(ctx)
         var any = false
-        for (i in list.indices) if (list[i].open) { list[i] = finish(ctx, list[i], now); any = true }
+        for (i in list.indices) if (list[i].open) { list[i] = finish(ctx, list[i], now, reason); any = true }
         return any
     }
 
@@ -241,6 +245,7 @@ object TripRepo {
         t.bundleSize?.let { put("bn", it) }
         t.bundleFee?.let { put("bfee", it) }
         t.bundleKm?.let { put("bkm", it) }
+        t.endReason?.let { put("why", it) }
     }
 
     private fun fromJson(o: JSONObject) = Trip(
@@ -259,6 +264,7 @@ object TripRepo {
         bundleSize = if (o.has("bn")) o.getInt("bn") else null,
         bundleFee = if (o.has("bfee")) o.getInt("bfee") else null,
         bundleKm = if (o.has("bkm")) o.getDouble("bkm") else null,
+        endReason = o.optString("why").ifEmpty { null },
     )
 
     /**

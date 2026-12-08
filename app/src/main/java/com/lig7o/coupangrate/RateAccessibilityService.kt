@@ -177,7 +177,7 @@ class RateAccessibilityService : AccessibilityService(),
                         TripRepo.start(this, offer, closePrevious = !store.bundleMode)
                         LocationService.sync(this)
                     }
-                    store.add(accept, auto = false)
+                    repeat(countFor(offer)) { store.add(accept, auto = false) }
                     overlay.flash(accept)
                 }
             }
@@ -193,8 +193,28 @@ class RateAccessibilityService : AccessibilityService(),
             LocationService.sync(this)
         }
         if (!store.autoCount) return
-        store.add(accept, auto = true)
+        repeat(countFor(offer)) { store.add(accept, auto = true) }
         overlay.flash(accept)
+    }
+
+    /** 묶음 콜을 몇 건으로 셀지: 기본 콜 1번 = 1건, 설정을 켜면 주문 수만큼. */
+    private fun countFor(offer: OfferSnapshot?): Int =
+        if (store.bundleCountsEach) (offer?.bundle?.size ?: 1).coerceAtLeast(1) else 1
+
+    private var lastSeenStats = ""
+
+    /** 쿠팡 화면의 수락률·완료율을 읽어 앱 계산과 비교해 남긴다 (다음에 계산 방식을 맞추려고). */
+    private fun recordCoupangStats(texts: List<String>) {
+        val st = com.lig7o.coupangrate.core.CoupangStatsParser.parse(texts) ?: return
+        val parts = listOfNotNull(st.acceptRate?.let { "수락률 ${Store.pct(it)}%" }, st.completionRate?.let { "완료율 ${Store.pct(it)}%" })
+        val key = parts.joinToString(" · ")
+        if (key == lastSeenStats) return
+        lastSeenStats = key
+        store.prefs.edit().putString("coupang_seen", key + " (" + clock().substring(6, 11) + ")").apply()
+        val mine = store.result().rate
+        val diffText = st.acceptRate?.let { " · 앱 계산 ${Store.pct(mine)}% (차이 ${Store.pct(it - mine)}%p)" } ?: ""
+        DiagLog.add(this, "쿠팡 화면 숫자: $key$diffText")
+        LearnLog.note(this, "쿠팡 화면 숫자: $key$diffText")
     }
 
     private fun isTarget(pkg: String) = pkg == store.targetPackage
@@ -363,6 +383,18 @@ class RateAccessibilityService : AccessibilityService(),
                 val raw = if (p.accumulated != null) p.raw else "${p.raw} (목표 ${need}P - 남음)"
                 if (value != null && PointRepo.add(this, value, raw)) LearnLog.note(this, "포인트 읽음: ${value}P (글자: $raw)")
             }
+            recordCoupangStats(texts)
+            // 안전장치: 쿠팡이 대기·오프라인 화면으로 돌아왔는데 아직 열린 배달이 있으면 모두 마감한다
+            // (완료 화면을 못 잡은 주문도 여기서 끝나서, 떠 있는 표시의 [완료] 줄이 사라진다).
+            val idle = com.lig7o.coupangrate.core.ScreenMarks.hasAny(texts,
+                com.lig7o.coupangrate.core.CoupangDefaults.split(com.lig7o.coupangrate.core.CoupangDefaults.ON_SCREEN) +
+                    com.lig7o.coupangrate.core.CoupangDefaults.split(com.lig7o.coupangrate.core.CoupangDefaults.OFF_SCREEN))
+            if (idle && TripRepo.openTrips(this).isNotEmpty()) {
+                val n = TripRepo.closeAll(this, reason = "쿠팡 대기 화면으로 돌아옴")
+                LocationService.sync(this)
+                LearnLog.note(this, "대기 화면이라 열린 배달 ${n}건 마감")
+                overlay.refreshTrip()
+            }
             // 배달 완료 화면 ("가게이름 배달 완료" + 금액): 그 가게의 진행 중 배달을 마감
             com.lig7o.coupangrate.core.ScreenMarks.deliveredStore(texts, Store.splitKeywords(store.doneKeywords))
                 ?.let { storeName ->
@@ -489,7 +521,7 @@ class RateAccessibilityService : AccessibilityService(),
                     buildTracker() // 반쯤 본 콜 상태를 버린다
                     lastOffer = null
                     overlay.setOffer(null)
-                    TripRepo.closeAll(this) // 종료하면 GPS 도 멈춘다
+                    TripRepo.closeAll(this, reason = "앱 종료·오프") // 종료하면 GPS 도 멈춘다
                     autoStart.cancel()
                     if (store.shiftActive) store.shiftActive = false
                     store.lastStopMs = System.currentTimeMillis()

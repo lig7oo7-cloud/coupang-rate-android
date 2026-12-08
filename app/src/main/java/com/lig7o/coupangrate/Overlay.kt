@@ -229,7 +229,7 @@ class Overlay(private val ctx: Context, private val store: Store) {
     }
 
     private fun finishTrip() {
-        val t = TripRepo.closeOldest(ctx)
+        val t = TripRepo.closeOldest(ctx, reason = "떠 있는 표시 [완료]")
         LocationService.sync(ctx)
         message(if (t == null) "진행 중 배달 없음" else "배달 완료 · 실제 ${TripRepo.km(t.realKm)}km",
             Color.argb(235, 30, 142, 62))

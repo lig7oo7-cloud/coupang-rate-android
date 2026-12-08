@@ -61,13 +61,16 @@ class MainActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeListe
             startActivity(Intent(this, TripsActivity::class.java))
         })
 
-        // 기준 (쿠팡 앱 숫자)
+        // 2주 합산 기준 (지난주 + 이번주)
         col.addView(Ui.gap(this, 24f))
         val base = Ui.card(this)
-        base.addView(Ui.text(this, "쿠팡 앱 숫자로 맞추기", 22f, bold = true))
+        base.addView(Ui.text(this, "수락률 계산 (지난주 + 이번주 합산)", 22f, bold = true))
         base.addView(Ui.text(this,
-            "쿠팡 앱에서 지금 수락률을 보고 그 숫자를 넣으세요. 지금까지 센 것은 그대로 이어서 셉니다. " +
-                "자동 세기가 틀렸을 때도 이걸로 바로잡으면 됩니다.", 16f, color = Ui.GRAY))
+            "쿠팡은 직전 2주를 합쳐서 본다고 알려져 있어요 (공식 문서는 아니고 보도·블로그 기준). " +
+                "그래서 (지난주 수락 + 이번주 수락) ÷ (지난주 받은 콜 + 이번주 받은 콜)로 계산해요. " +
+                "주가 바뀌면 이번주가 저절로 지난주로 넘어가요.", 16f, color = Ui.GRAY))
+
+        base.addView(Ui.text(this, "① 쿠팡 앱 숫자로 맞추기 (제일 쉬움)", 19f, bold = true))
         base.addView(Ui.text(this, "쿠팡 앱에 보이는 지금 수락률 (%)", 18f))
         val nowRate = Ui.number(this, Store.pct(store.result().rate), decimal = true)
         base.addView(nowRate)
@@ -82,33 +85,49 @@ class MainActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeListe
         })
 
         base.addView(Ui.gap(this, 16f))
-        base.addView(Ui.text(this, "기준 직접 넣기 (주가 바뀔 때)", 19f, bold = true))
-        base.addView(Ui.text(this,
-            "수락 건수가 클수록 한 콜에 수락률이 덜 움직입니다. 쿠팡이 몇 건을 기준으로 계산하는지 모르면, " +
-                "지난주 수락 건수를 넣어 두고 위의 [맞추기]로 자주 바로잡으세요.", 16f, color = Ui.GRAY))
-        base.addView(Ui.text(this, "기준 수락 건수", 18f))
-        val lwAcc = Ui.number(this, store.lastWeekAccepted.toString(), decimal = false)
-        base.addView(lwAcc)
-        base.addView(Ui.text(this, "기준 수락률 (%)", 18f))
-        val lwRate = Ui.number(this, Store.pct(store.lastWeekRate), decimal = true)
+        base.addView(Ui.text(this, "② 건수 직접 넣기", 19f, bold = true))
+        val lw = store.lastWeekCounts
+        val tb = store.thisWeekBase
+        fun numField(label: String, v: Int): android.widget.EditText {
+            base.addView(Ui.text(this, label, 17f))
+            return Ui.number(this, v.toString(), decimal = false).also { base.addView(it) }
+        }
+        val lwA = numField("지난주 수락 건수", lw.accepted)
+        val lwR = numField("지난주 거절 건수 (모르면 아래 수락률로 계산)", lw.rejected)
+        base.addView(Ui.text(this, "지난주 수락률 (%) — 거절 건수를 모를 때만", 17f))
+        val lwRate = Ui.number(this, "", decimal = true)
         base.addView(lwRate)
-        base.addView(Ui.button(this, "기준 저장 (센 것은 지움)", Ui.BLUE) {
-            val a = lwAcc.text.toString().trim().toIntOrNull()
-            val r = lwRate.text.toString().trim().replace(',', '.').toDoubleOrNull()
-            if (a == null || a < 0 || r == null || r <= 0 || r > 100) {
-                toast("숫자를 다시 확인해 주세요 (수락률은 1~100)")
+        val tbA = numField("이번주, 이 앱이 세기 전에 이미 한 수락", tb.accepted)
+        val tbR = numField("이번주, 이 앱이 세기 전에 이미 한 거절", tb.rejected)
+        base.addView(Ui.button(this, "건수 저장", Ui.BLUE) {
+            val a = lwA.text.toString().trim().toIntOrNull()
+            val rate = lwRate.text.toString().trim().replace(',', '.').toDoubleOrNull()
+            val r = if (rate != null && a != null) com.lig7o.coupangrate.core.WeekCalc.rejectsFromRate(a, rate)
+                else lwR.text.toString().trim().toIntOrNull()
+            val ba = tbA.text.toString().trim().toIntOrNull()
+            val br = tbR.text.toString().trim().toIntOrNull()
+            if (a == null || r == null || ba == null || br == null || a < 0 || r < 0 || ba < 0 || br < 0) {
+                toast("숫자를 다시 확인해 주세요")
             } else {
-                AlertDialog.Builder(this)
-                    .setMessage("기준을 새로 넣으면 지금까지 센 수락·거절은 지웁니다. 계속할까요?")
-                    .setPositiveButton("저장") { _, _ ->
-                        store.lastWeekAccepted = a
-                        store.lastWeekRate = r
-                        store.resetCounts()
-                        toast("저장했어요")
-                    }
-                    .setNegativeButton("취소", null)
-                    .show()
+                store.lastWeekCounts = com.lig7o.coupangrate.core.WeekCalc.Counts(a, r)
+                store.thisWeekBase = com.lig7o.coupangrate.core.WeekCalc.Counts(ba, br)
+                toast("저장했어요 (지난주 $a/${a + r})")
+                recreate()
             }
+        })
+
+        base.addView(Ui.gap(this, 16f))
+        val days = arrayOf("일요일", "월요일", "화요일", "수요일", "목요일", "금요일", "토요일")
+        base.addView(Ui.button(this, "한 주 시작: ${days[store.weekStartDay - 1]} 0시 (바꾸기)", Ui.GRAY, 17f) {
+            AlertDialog.Builder(this).setTitle("한 주가 시작하는 요일")
+                .setItems(days) { _, i -> store.weekStartDay = i + 1; toast("${days[i]} 0시로 바꿨어요"); recreate() }
+                .setNegativeButton("취소", null).show()
+        })
+        base.addView(CheckBox(this).apply {
+            text = "묶음 콜(주문 여러 건)을 주문 수만큼 세기 (끄면 콜 1번 = 1건)"
+            textSize = 16f
+            isChecked = store.bundleCountsEach
+            setOnCheckedChangeListener { _, c -> store.bundleCountsEach = c }
         })
         col.addView(base)
 
@@ -204,9 +223,12 @@ class MainActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeListe
                 (ch?.let { "\n오늘 변화 " + (if (it >= 0) "+" else "") + TripRepo.won(it) + "P" } ?: "")
         }
         val (ta, tr) = store.todayCounts()
-        val ev = store.events()
+        val lw = store.lastWeekCounts
+        val tw = store.thisWeekCounts()
+        val seen = store.prefs.getString("coupang_seen", null)
         todayText.text = "오늘: 수락 ${ta}건 · 거절 ${tr}건\n" +
-            "이번 주 합계: 수락 ${ev.count { it.accept }}건 · 거절 ${ev.count { !it.accept }}건"
+            "지난주 ${lw.rateText()} · 이번주 ${tw.rateText()} · 2주 합산 ${Store.pct(r.rate)}%\n" +
+            "(수락/받은 콜)" + (seen?.let { "\n쿠팡 화면: $it" } ?: "")
 
         learnBtn.text = if (store.learning) "배우기 끄기" else "배우기 켜기"
         val kb = LearnLog.size(this) / 1024

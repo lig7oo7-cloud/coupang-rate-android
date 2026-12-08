@@ -58,8 +58,8 @@ jobs:
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.7.${{ env.BUILD }}
-          name: 수락률 자동계산 v1.7.${{ env.BUILD }}
+          tag_name: v1.8.${{ env.BUILD }}
+          name: 수락률 자동계산 v1.8.${{ env.BUILD }}
           body: |
             폰에서 아래 coupang-rate.apk 를 눌러 받으세요.
             항상 최신판 주소: https://github.com/${{ github.repository }}/releases/latest/download/coupang-rate.apk
