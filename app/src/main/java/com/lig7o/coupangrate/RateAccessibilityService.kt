@@ -1,8 +1,14 @@
 package com.lig7o.coupangrate
 
 import android.accessibilityservice.AccessibilityService
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.SharedPreferences
 import android.os.Handler
+import android.os.HandlerThread
+import android.os.PowerManager
 import android.os.Looper
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityEvent
@@ -24,19 +30,56 @@ class RateAccessibilityService : AccessibilityService(),
     private var lastOffer: OfferSnapshot? = null
     private var lastLearnedOffer = ""
     private val handler = Handler(Looper.getMainLooper())
-    private var pendingScreenPkg: String? = null
-    private val screenTask = Runnable { readScreen() }
+    /** 화면 글자 모으기는 무거워서(노드마다 시스템 호출) 따로 도는 스레드에서 한다. 멈춤(ANR) 방지. */
+    private var readerThread: HandlerThread? = null
+    private var reader: Handler? = null
+    @Volatile private var pendingScreenPkg: String? = null
+    private val screenTask = Runnable { collectInBackground() }
+
+    private val powerReceiver = object : BroadcastReceiver() {
+        override fun onReceive(c: Context?, i: Intent?) {
+            val on = getSystemService(PowerManager::class.java).isPowerSaveMode
+            DiagLog.add(this@RateAccessibilityService, "절전 모드 " + if (on) "켜짐" else "꺼짐")
+        }
+    }
 
     override fun onServiceConnected() {
         super.onServiceConnected()
         running = true
-        store = Store(this)
-        overlay = Overlay(this, store)
-        autoStart = AutoStart(this, store) { overlay.notice(it) }
-        buildTracker()
-        store.prefs.registerOnSharedPreferenceChangeListener(this)
-        updateOverlay()
-        LocationService.sync(this)
+        DiagLog.add(this, "세기 서비스 연결됨")
+        installCrashLogger()
+        try {
+            store = Store(this)
+            overlay = Overlay(this, store)
+            autoStart = AutoStart(this, store) { overlay.notice(it) }
+            buildTracker()
+            readerThread = HandlerThread("screen-reader").also { it.start(); reader = Handler(it.looper) }
+            store.prefs.registerOnSharedPreferenceChangeListener(this)
+            // 끊겼다 다시 붙은 경우에도 표시와 GPS 를 원래대로 되살린다.
+            updateOverlay()
+            LocationService.sync(this)
+            store.diag(Store.D_CONNECTED, clock() + " 연결됨")
+            val f = IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
+            if (android.os.Build.VERSION.SDK_INT >= 33) registerReceiver(powerReceiver, f, RECEIVER_NOT_EXPORTED)
+            else registerReceiver(powerReceiver, f)
+        } catch (t: Throwable) {
+            DiagLog.error(this, "서비스 시작", t)
+        }
+    }
+
+    /** 처리 못 한 오류로 앱이 죽으면 그 내용을 진단 기록에 남긴다. */
+    private fun installCrashLogger() {
+        val prev = Thread.getDefaultUncaughtExceptionHandler()
+        if (prev is CrashLogger) return
+        Thread.setDefaultUncaughtExceptionHandler(CrashLogger(applicationContext, prev))
+    }
+
+    private class CrashLogger(val ctx: Context, val prev: Thread.UncaughtExceptionHandler?) :
+        Thread.UncaughtExceptionHandler {
+        override fun uncaughtException(t: Thread, e: Throwable) {
+            DiagLog.error(ctx, "앱이 멈춤 (${t.name})", e)
+            prev?.uncaughtException(t, e)
+        }
     }
 
     private fun updateOverlay() {
@@ -115,33 +158,50 @@ class RateAccessibilityService : AccessibilityService(),
     private fun shouldLearn(pkg: String) =
         store.learning && (isTarget(pkg) || pkg.contains("coupang", ignoreCase = true))
 
+    private var errorCount = 0
+
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         event ?: return
+        if (!::store.isInitialized) return
+        try {
+            handleEvent(event)
+        } catch (t: Throwable) {
+            // 오류가 나도 서비스가 죽지 않게 잡고 기록만 한다 (기록이 넘치지 않게 50번까지).
+            if (errorCount++ < 50) DiagLog.error(this, "화면 이벤트 처리", t)
+        }
+    }
+
+    private fun handleEvent(event: AccessibilityEvent) {
         val pkg = event.packageName?.toString() ?: return
         if (pkg == packageName) return
+        val target = isTarget(pkg)
+        if (target) Health.lastEventMs = System.currentTimeMillis()
+        // 누른 버튼 글자는 한 번만 읽는다.
+        val clickText =
+            if (event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED && target) clickedText(event) else ""
         // 온/오프 감지는 멈춤 상태에서도 한다 (쿠팡에서 온 하면 자동 시작).
         if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) autoStart.onWindow(pkg)
-        if (event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED && isTarget(pkg)) {
-            val t = clickedText(event)
-            if (store.paused && shouldLearn(pkg)) LearnLog.click(this, pkg, t.ifEmpty { "(글자 없음)" } + checkedNote(event))
-            autoStart.onTargetClick(t, event)
+        if (event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED && target) {
+            if (store.paused && shouldLearn(pkg)) LearnLog.click(this, pkg, clickText.ifEmpty { "(글자 없음)" } + checkedNote(event))
+            autoStart.onTargetClick(clickText, event)
         }
         if (store.paused) return
-        val target = isTarget(pkg)
         val learn = shouldLearn(pkg)
         if (!target && pkg.contains("coupang", ignoreCase = true)) diag(Store.D_OTHER_PKG, pkg)
         if (!target && !learn) return
 
         when (event.eventType) {
             AccessibilityEvent.TYPE_VIEW_CLICKED -> {
-                val text = clickedText(event)
+                val text = if (target) clickText else clickedText(event)
                 if (learn) LearnLog.click(this, pkg, text.ifEmpty { "(글자 없음)" } + checkedNote(event))
                 if (target) diag(Store.D_CLICK, text.ifEmpty { "(글자 없음)" }.take(60), force = true)
                 if (target && text.isNotEmpty()) {
                     // 누르기 직전 화면 상태를 먼저 반영한 뒤 클릭을 넘긴다.
-                    if (pendingScreenPkg != null) {
-                        handler.removeCallbacks(screenTask)
-                        readScreen()
+                    val p = pendingScreenPkg
+                    if (p != null) {
+                        reader?.removeCallbacks(screenTask)
+                        pendingScreenPkg = null
+                        collectTexts(p)?.let { processScreen(p, it, SystemClock.elapsedRealtime()) }
                     }
                     tracker.onClick(text, SystemClock.elapsedRealtime())
                     if (matches(text, store.doneKeywords)) onDelivered()
@@ -150,9 +210,11 @@ class RateAccessibilityService : AccessibilityService(),
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,
             AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED -> {
                 // 화면이 바뀔 때마다 바로 읽으면 반쯤 그려진 화면을 볼 수 있어 잠깐 기다린다.
+                // 이미 읽기가 예약돼 있으면 미루지 않는다: 지도·시계처럼 쉬지 않고 바뀌는 화면에서도
+                // 0.3초마다는 꼭 읽게 (예전에는 계속 미뤄져 콜 화면을 못 읽을 수 있었다).
+                val wasPending = pendingScreenPkg != null
                 pendingScreenPkg = pkg
-                handler.removeCallbacks(screenTask)
-                handler.postDelayed(screenTask, 250)
+                if (!wasPending) reader?.postDelayed(screenTask, 300)
             }
         }
     }
@@ -163,14 +225,36 @@ class RateAccessibilityService : AccessibilityService(),
         return if (!checkable) "" else if (event.isChecked) " [스위치 켜짐]" else " [스위치 꺼짐]"
     }
 
-    private fun readScreen() {
+    /** 읽는 스레드에서: 화면 글자를 모은 뒤 처리는 메인 스레드로 넘긴다. */
+    private fun collectInBackground() {
         val pkg = pendingScreenPkg ?: return
         pendingScreenPkg = null
-        val root = rootInActiveWindow ?: return
-        if (root.packageName?.toString() != pkg) return
+        val now = SystemClock.elapsedRealtime()
+        val texts = try {
+            collectTexts(pkg)
+        } catch (t: Throwable) {
+            if (errorCount++ < 50) DiagLog.error(this, "화면 글자 읽기", t)
+            null
+        } ?: return
+        handler.post {
+            try {
+                processScreen(pkg, texts, now)
+            } catch (t: Throwable) {
+                if (errorCount++ < 50) DiagLog.error(this, "화면 처리", t)
+            }
+        }
+    }
+
+    private fun collectTexts(pkg: String): List<String>? {
+        val root = rootInActiveWindow ?: return null
+        if (root.packageName?.toString() != pkg) return null
         val texts = ArrayList<String>()
         collect(root, texts, 0)
-        val now = SystemClock.elapsedRealtime()
+        return texts
+    }
+
+    private fun processScreen(pkg: String, texts: List<String>, now: Long) {
+        if (store.paused) return
         val snap = CoreBridge.parse(parser, texts, now)
         if (shouldLearn(pkg)) {
             LearnLog.screen(this, pkg, texts)
@@ -229,7 +313,7 @@ class RateAccessibilityService : AccessibilityService(),
             TripRepo.K_VERSION -> overlay.refreshTrip()
             Store.K_OVERLAY, Store.K_PAUSED -> {
                 if (store.paused) {
-                    handler.removeCallbacks(screenTask)
+                    reader?.removeCallbacks(screenTask)
                     pendingScreenPkg = null
                     buildTracker() // 반쯤 본 콜 상태를 버린다
                     lastOffer = null
@@ -246,11 +330,28 @@ class RateAccessibilityService : AccessibilityService(),
         }
     }
 
-    override fun onInterrupt() {}
+    override fun onInterrupt() {
+        DiagLog.add(this, "세기 서비스 중단 신호(onInterrupt)")
+    }
+
+    override fun onUnbind(intent: Intent?): Boolean {
+        running = false
+        DiagLog.add(this, "세기 서비스 끊김 (접근성 꺼짐 또는 폰이 멈춤)")
+        if (::store.isInitialized) store.diag(Store.D_CONNECTED, clock() + " 끊김")
+        return super.onUnbind(intent)
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= TRIM_MEMORY_COMPLETE) DiagLog.add(this, "메모리 부족 신호 ($level)")
+    }
 
     override fun onDestroy() {
         running = false
+        DiagLog.add(this, "세기 서비스 종료(onDestroy)")
         handler.removeCallbacksAndMessages(null)
+        readerThread?.quitSafely()
+        runCatching { unregisterReceiver(powerReceiver) }
         if (::store.isInitialized) store.prefs.unregisterOnSharedPreferenceChangeListener(this)
         if (::overlay.isInitialized) overlay.hide()
         if (::autoStart.isInitialized) autoStart.cancel()

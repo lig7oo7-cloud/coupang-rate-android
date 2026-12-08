@@ -133,8 +133,11 @@ class Store(context: Context) {
         set(v) = prefs.edit().putString(K_AFTER_KW, v).apply()
 
     // ── 진단: 자동 세기가 어디서 막히는지 보여 주려고 남기는 값 ──
-    fun diag(key: String, value: String) { prefs.edit().putString(key, value).apply() }
-    fun diag(key: String): String? = prefs.getString(key, null)
+    // 진단 값은 따로 저장한다. 자주 바뀌므로 본 설정 파일을 계속 다시 쓰지 않게.
+    private val diagPrefs: SharedPreferences =
+        context.applicationContext.getSharedPreferences("diag", Context.MODE_PRIVATE)
+    fun diag(key: String, value: String) { diagPrefs.edit().putString(key, value).apply() }
+    fun diag(key: String): String? = diagPrefs.getString(key, null)
 
     var autoCount: Boolean
         get() = prefs.getBoolean(K_AUTO, true)
@@ -252,6 +255,7 @@ class Store(context: Context) {
         const val D_CLICK = "diag_click"
         const val D_RESULT = "diag_result"
         const val D_OTHER_PKG = "diag_other_pkg"
+        const val D_CONNECTED = "diag_connected"
         const val DEFAULT_FEE_KW = "원"
         const val DEFAULT_TOTAL_KW = "총"
         const val DEFAULT_PICKUP_KW = "픽업, 가게"

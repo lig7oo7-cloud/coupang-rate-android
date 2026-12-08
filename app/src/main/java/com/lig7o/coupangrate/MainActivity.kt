@@ -162,6 +162,8 @@ class MainActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeListe
         if (store.paused) store.paused = false
         store.prefs.registerOnSharedPreferenceChangeListener(this)
         refresh()
+        // 앱을 열면 서비스가 막 다시 붙는 중일 수 있어 잠시 뒤 한 번 더 점검한다.
+        stateText.postDelayed({ if (!isFinishing) refresh() }, 1500)
     }
 
     override fun onPause() {
@@ -174,7 +176,8 @@ class MainActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeListe
     private fun refresh() {
         stateText.text = when {
             store.paused -> "⏸ 멈춤"
-            !Ui.accessibilityEnabled(this) -> "⚠ 자동 세기 꺼짐 (아래 '자동으로 세기 준비' 보기)"
+            !Health.settingsOn(this) -> "⚠ 접근성이 꺼졌어요 (아래 '자동으로 세기 준비' 보기)"
+            !Health.connected() -> "⚠ 켜져 있는데 멈췄어요 (아래 '자동으로 세기 준비' 보기)"
             !store.autoCount -> "⏸ 자동 세기 꺼둠 (직접 누르기만)"
             else -> "● 세는 중"
         }
@@ -203,19 +206,27 @@ class MainActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeListe
         val s = stepsBox
         s.removeAllViews()
         s.addView(Ui.text(this, "자동으로 세기 준비", 22f, bold = true))
-        val on = Ui.accessibilityEnabled(this)
-        if (on) {
-            s.addView(Ui.text(this, "✅ 접근성 켜져 있음", 19f, color = Ui.GREEN))
+        val on = Health.settingsOn(this)
+        if (on && !Health.connected()) {
+            // 삼성: 절전·초절전 뒤에 설정은 켜져 있는데 서비스가 끊긴 상태가 흔하다.
+            s.addView(Ui.text(this,
+                "⚠ 접근성은 켜져 있는데 세기가 멈췄어요." + "\n" +
+                    "[바로 가기]를 누르고 '수락률 자동계산' 스위치를 한 번 껐다가 다시 켜 주세요.", 19f, color = Ui.RED))
+            s.addView(Ui.button(this, "바로 가기", Ui.BLUE) { Health.openAccessibility(this, detail = true) })
+            addDiagnosis(s)
+        } else if (on) {
+            s.addView(Ui.text(this, "✅ 접근성 켜져 있고 세기 서비스 작동 중", 19f, color = Ui.GREEN))
             addDiagnosis(s)
         } else {
             s.addView(Ui.text(this,
+                "⚠ 접근성이 꺼졌어요. (초절전 모드를 켜면 폰이 꺼 버리기도 해요)", 19f, color = Ui.RED))
+            s.addView(Ui.button(this, "접근성 켜러 가기", Ui.BLUE) { Health.openAccessibility(this, detail = true) })
+            s.addView(Ui.gap(this, 8f))
+            s.addView(Ui.text(this,
                 "아래 순서대로 한 번만 해 주세요.\n\n" +
-                    "1단계. [접근성 열기]를 누르세요.\n" +
-                    "2단계. '설치된 앱' → '수락률 자동계산'을 누르고 스위치를 켜세요.\n" +
+                    "1단계. [접근성 켜러 가기]를 누르세요.\n" +
+                    "2단계. 스위치가 바로 보이면 켜세요. 목록이 나오면 '설치된 앱' → '수락률 자동계산' → 스위치를 켜세요.\n" +
                     "3단계. '허용'을 누르세요.", 19f))
-            s.addView(Ui.button(this, "접근성 열기", Ui.BLUE) {
-                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-            })
             if (Build.VERSION.SDK_INT >= 33) {
                 s.addView(Ui.gap(this, 8f))
                 s.addView(Ui.text(this,
@@ -242,6 +253,28 @@ class MainActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeListe
         })
         s.addView(Ui.text(this,
             "떠 있는 표시: 끌어서 옮기고, 한 번 누르면 작게/크게, ↶ 누르면 마지막 1건 되돌리기.", 16f, color = Ui.GRAY))
+
+        // 배터리: 폰이 세기 서비스를 재우지 않게
+        s.addView(Ui.gap(this, 18f))
+        s.addView(Ui.text(this, "배터리 제한 풀기", 22f, bold = true))
+        if (Health.batteryUnrestricted(this)) {
+            s.addView(Ui.text(this, "✅ 배터리 '제한 없음' 이에요.", 19f, color = Ui.GREEN))
+        } else {
+            s.addView(Ui.text(this,
+                "⚠ 폰이 이 앱을 재울 수 있어요. [배터리 제한 풀기]를 누르고 '허용'을 누르세요." + "\n" +
+                    "창이 안 뜨면 [앱 정보 → 배터리] → '제한 없음'을 고르세요.", 18f, color = Ui.RED))
+            s.addView(Ui.button(this, "배터리 제한 풀기", Ui.BLUE) { Health.requestUnrestricted(this) })
+        }
+        s.addView(Ui.gap(this, 8f))
+        s.addView(Ui.button(this, "앱 정보 → 배터리", Ui.GRAY, 18f) { Health.openAppInfo(this) })
+        if (Health.powerSave(this)) {
+            s.addView(Ui.text(this,
+                "⚠ 지금 절전 모드가 켜져 있어요. 초절전 모드에서는 자동 세기가 꺼질 수 있어요.", 17f, color = Ui.RED))
+        }
+        s.addView(Ui.gap(this, 8f))
+        s.addView(Ui.button(this, "진단 기록 보내기", Ui.GRAY, 18f) {
+            startActivity(DiagLog.shareIntent(this))
+        })
 
         // 실제 거리 재기 (위치 권한)
         s.addView(Ui.gap(this, 18f))
@@ -283,10 +316,11 @@ class MainActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeListe
     /** 자동 세기가 어느 단계에서 막히는지 한눈에 보여 준다. */
     private fun addDiagnosis(s: LinearLayout) {
         s.addView(Ui.text(this, "자동 세기 점검 (쿠팡 콜 한 번 받은 뒤 보세요)", 19f, bold = true))
-        val running = RateAccessibilityService.running
+        val running = Health.connected()
         val lines = listOf(
             (if (running) "✅" else "❌") + " 1. 세기 서비스 " +
-                (if (running) "작동 중" else "멈춰 있음 → 접근성에서 스위치를 껐다가 다시 켜 주세요"),
+                (if (running) "작동 중" else "멈춰 있음 → 접근성에서 스위치를 껐다가 다시 켜 주세요") +
+                (store.diag(Store.D_CONNECTED)?.let { " ($it)" } ?: ""),
             mark(Store.D_SCREEN) + " 2. 쿠팡 화면 읽음: " + (store.diag(Store.D_SCREEN) ?: "아직 없음"),
             mark(Store.D_OFFER) + " 3. 콜 화면 알아봄: " + (store.diag(Store.D_OFFER) ?: "아직 없음"),
             mark(Store.D_CLICK) + " 4. 누른 버튼 글자: " + (store.diag(Store.D_CLICK) ?: "아직 없음"),
