@@ -217,7 +217,7 @@ class Overlay(private val ctx: Context, private val store: Store) {
         val err = LocationService.lastError
         if (open.isEmpty()) { tripRow.visibility = View.GONE; return }
         tripRow.visibility = View.VISIBLE
-        val km = open.joinToString(" / ") { TripRepo.km(it.realKm) + "km" }
+        val km = open.joinToString(" / ") { TripRepo.km(it.realKm) + "km" + (it.orderNo?.let { n -> " #$n" } ?: "") }
         tripText.text = (if (open.size > 1) "🚗 배달 ${open.size}건 " else "🚗 배달 중 ") + km +
             (if (err != null) "\n⚠ $err" else "")
     }

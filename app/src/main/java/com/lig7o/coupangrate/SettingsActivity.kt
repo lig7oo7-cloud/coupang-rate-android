@@ -106,10 +106,13 @@ class SettingsActivity : Activity() {
         kw.addView(Ui.text(this, "고객 주소 앞 글자", 17f))
         val addrD = Ui.field(this, store.addrDropKeywords)
         kw.addView(addrD)
-        kw.addView(Ui.text(this, "포인트 글자 (예: 포인트)", 17f))
+        kw.addView(Ui.text(this, "주문번호 앞 글자", 17f))
+        val orderK = Ui.field(this, store.orderKeywords)
+        kw.addView(orderK)
+        kw.addView(Ui.text(this, "누적 포인트 글자 (예: 3000P 누적)", 17f))
         val ptK = Ui.field(this, store.pointKeywords)
         kw.addView(ptK)
-        kw.addView(Ui.text(this, "숫자 뒤 포인트 표시 (예: P)", 17f))
+        kw.addView(Ui.text(this, "남은 포인트 글자 (예: 50P 남음)", 17f))
         val ptS = Ui.field(this, store.pointSuffixes)
         kw.addView(ptS)
         kw.addView(Ui.text(this, "콜이 몇 초 넘게 떠 있다 사라지면 '시간 초과 거절'로 셀까요 (초)", 17f))
@@ -130,6 +133,7 @@ class SettingsActivity : Activity() {
                 store.addrPickupKeywords = addrP.text.toString()
                 store.addrDropKeywords = addrD.text.toString()
                 store.pointKeywords = ptK.text.toString()
+                store.orderKeywords = orderK.text.toString()
                 store.pointSuffixes = ptS.text.toString()
                 timeout.text.toString().trim().toIntOrNull()?.takeIf { it in 3..120 }
                     ?.let { store.timeoutSec = it }
@@ -150,6 +154,7 @@ class SettingsActivity : Activity() {
                 addrP.setText(Store.DEFAULT_ADDR_PICKUP_KW)
                 addrD.setText(Store.DEFAULT_ADDR_DROP_KW)
                 ptK.setText(Store.DEFAULT_POINT_KW)
+                orderK.setText(Store.DEFAULT_ORDER_KW)
                 ptS.setText(Store.DEFAULT_POINT_SUFFIX)
             },
         ))

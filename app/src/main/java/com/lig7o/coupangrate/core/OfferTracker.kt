@@ -28,6 +28,11 @@ class OfferTracker(
     private val timeoutMs: Long = 20_000,
     /** 콜이 사라진 뒤 다음 화면 글자로 판정을 기다리는 시간. */
     private val afterWindowMs: Long = goneGraceMs,
+    /**
+     * 콜이 사라진 뒤 새로 보인 글자가 주문번호 모양이면 수락으로 본다.
+     * 실제 기록: [주문 수락]을 누르면 누름 글자는 비어 있고, 곧바로 "픽업 / 9ZQX1A / 가게 이름 / 주소…" 화면이 떴다.
+     */
+    private val isOrderCode: (String) -> Boolean = { false },
     private val onResult: (Result) -> Unit,
 ) {
     enum class Result { ACCEPT, REJECT, TIMEOUT, UNKNOWN }
@@ -41,6 +46,10 @@ class OfferTracker(
     /** 콜이 뜨기 직전 화면 (수락 뒤 화면과 비교용). */
     private var beforeOffer: Set<String> = emptySet()
     private var lastPlain: Set<String> = emptySet()
+    /** 최근 콜이 아닌 화면 3개 (화면이 반만 읽힐 때가 있어 합쳐서 '콜 전 화면'으로 쓴다). */
+    private val recentPlain = ArrayDeque<Set<String>>()
+    /** 이미 본 주문번호 (진행 중 배달의 번호를 새 주문으로 착각하지 않게). */
+    private val seenCodes = LinkedHashSet<String>()
 
     /** 마지막 판정의 근거 (기록용). */
     var lastReason: String = ""
@@ -56,13 +65,13 @@ class OfferTracker(
 
         if (isOfferScreen(texts)) {
             when (state) {
-                State.IDLE -> { beforeOffer = lastPlain; start(timeMs) }
+                State.IDLE -> { beforeOffer = recentPlain.flatten().toSet(); start(timeMs) }
                 State.ACTIVE -> {
                     val g = goneAt
                     if (g != null && timeMs - g >= goneGraceMs) {
                         // 앞 콜은 끝났고 새 콜이 왔다.
                         finishUnresolved(g)
-                        beforeOffer = lastPlain
+                        beforeOffer = recentPlain.flatten().toSet()
                         start(timeMs)
                     } else {
                         goneAt = null // 잠깐 깜빡였던 것
@@ -81,10 +90,12 @@ class OfferTracker(
                     // 콜 전 화면에 없던 글자만 본다 (배달 중에 다른 콜을 거절하고 원래 배달 화면으로
                     // 돌아온 것을 수락으로 착각하지 않게).
                     val newTexts = now.filter { it !in beforeOffer }
+                    val newOrder = newTexts.firstOrNull { isOrderCode(it) && it !in seenCodes }
                     val acceptHit = newTexts.firstOrNull { matches(it, afterAcceptKeywords) }
                     val rejectHit = now.firstOrNull { matches(it, afterRejectKeywords) }
                     when {
                         inWindow && rejectHit != null -> resolve(Result.REJECT, "콜 뒤 화면에 거절 글자: $rejectHit")
+                        inWindow && newOrder != null -> resolve(Result.ACCEPT, "콜 뒤 새 주문번호: $newOrder")
                         inWindow && acceptHit != null -> resolve(Result.ACCEPT, "콜 뒤 새 화면에 수락 글자: $acceptHit")
                         inWindow && beforeOffer.size >= 3 && similarity(now, beforeOffer) >= SAME_SCREEN ->
                             resolve(Result.REJECT, "콜 전 화면으로 그대로 돌아감")
@@ -97,6 +108,12 @@ class OfferTracker(
                 }
             }
             lastPlain = now
+            if (state != State.ACTIVE) {
+                recentPlain.addLast(now)
+                while (recentPlain.size > 3) recentPlain.removeFirst()
+            }
+            now.filter { isOrderCode(it) }.forEach { seenCodes += it }
+            while (seenCodes.size > 50) seenCodes.remove(seenCodes.first())
         }
     }
 

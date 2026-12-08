@@ -49,19 +49,3 @@ class AddressParserTest {
         assertNull(r.pickupAddress); assertNull(r.dropAddress); assertNull(r.storeName)
     }
 }
-
-class PointParserTest {
-    private val p = PointParser()
-
-    @Test fun readsPointFormats() {
-        assertEquals(1234, p.parse(listOf("내 포인트", "1,234P"))?.first)
-        assertEquals(560, p.parse(listOf("보유 560 P"))?.first)
-        assertEquals(78, p.parse(listOf("포인트 78"))?.first)
-        assertEquals(9000, p.parse(listOf("포인트", "9,000"))?.first)
-    }
-
-    @Test fun ignoresOtherTexts() {
-        assertNull(p.parse(listOf("PM 12:30", "6,775원", "수락률 75%")))
-        assertNull(p.parse(listOf("APP 2")))
-    }
-}

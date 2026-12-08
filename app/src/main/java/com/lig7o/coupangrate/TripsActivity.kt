@@ -91,6 +91,7 @@ class TripsActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeList
             (t.endMs?.let { " ~ " + hmFmt.format(Date(it)) } ?: "  🚗 진행 중")
         card.addView(Ui.text(this, time, 16f, color = Ui.GRAY))
         val where = listOfNotNull(
+            t.orderNo?.let { "주문번호 $it" },
             t.storeName?.let { "🏪 $it" },
             t.pickupAddr?.let { "픽업: $it" },
             t.dropAddr?.let { "배달: $it" },

@@ -53,6 +53,32 @@ class AutoStart(
         pkg == "com.android.systemui" || pkg.contains("inputmethod") ||
             pkg.contains("honeyboard") || pkg.contains("keyboard")
 
+    /** 쿠팡 화면이 온라인인지(true) 오프라인인지(false), 모르면 null. */
+    private var lastOnline: Boolean? = null
+
+    /**
+     * 쿠팡 화면 글자로 온/오프 감지 (실제 쿠팡은 누른 단추 글자가 비어 있어서 화면으로 보는 게 확실하다).
+     * 오프라인("배달을 시작해보세요") → 온라인("온라인 상태입니다", "가까운 주문을 찾는 중") 으로 바뀌면 온.
+     */
+    fun onTargetScreen(texts: List<String>) {
+        val on = com.lig7o.coupangrate.core.ScreenMarks.hasAny(texts,
+            com.lig7o.coupangrate.core.CoupangDefaults.split(com.lig7o.coupangrate.core.CoupangDefaults.ON_SCREEN))
+        val off = com.lig7o.coupangrate.core.ScreenMarks.hasAny(texts,
+            com.lig7o.coupangrate.core.CoupangDefaults.split(com.lig7o.coupangrate.core.CoupangDefaults.OFF_SCREEN))
+        val now = when { on && !off -> true; off && !on -> false; else -> return }
+        val before = lastOnline
+        lastOnline = now
+        if (before == now) return
+        if (now && before == false) {
+            store.onSeen = true
+            if (store.learning) LearnLog.note(ctx, "온 감지: 온라인 화면")
+            start("쿠팡 온라인")
+        } else if (!now && before == true) {
+            if (store.learning) LearnLog.note(ctx, "오프 감지: 오프라인 화면")
+            stop()
+        }
+    }
+
     /** 쿠팡 앱에서 누른 버튼 글자. 온/오프 감지. */
     fun onTargetClick(text: String, event: AccessibilityEvent) {
         if (text.isEmpty()) return

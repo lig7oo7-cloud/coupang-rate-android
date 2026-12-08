@@ -52,7 +52,7 @@ class AddressParser(
 
     /** 주소 글자 안 또는 바로 앞 3줄에서 가장 가까운 키워드. */
     private fun labelFor(lines: List<String>, i: Int): Label? {
-        for (j in i downTo maxOf(0, i - 3)) {
+        for (j in i downTo maxOf(0, i - LOOKBACK)) {
             val t = if (j == i) lines[j].substringBefore(ADDRESS.find(lines[j])?.value ?: "") else lines[j]
             val p = lastIndex(t, pickupKeywords)
             val d = lastIndex(t, dropKeywords)
@@ -62,11 +62,12 @@ class AddressParser(
         return null
     }
 
-    /** 픽업 주소 바로 앞의 짧은 글자를 가게 이름으로 본다 (키워드·숫자·주소는 빼고). */
+    /** 픽업 주소 바로 앞의 짧은 글자를 가게 이름으로 본다 (키워드·숫자·주소·화면 단추 글자는 빼고). */
     private fun storeNameNear(lines: List<String>, i: Int): String? {
-        for (j in i - 1 downTo maxOf(0, i - 3)) {
+        for (j in i - 1 downTo maxOf(0, i - LOOKBACK)) {
             val t = lines[j]
             if (isAddress(t)) return null
+            if (t in UI_WORDS || OrderNoParser.isStandaloneCode(t)) continue
             if (t.length !in 2..30) continue
             if (lastIndex(t, pickupKeywords) >= 0 && t.length <= 6) continue // "가게" 같은 제목
             if (lastIndex(t, dropKeywords) >= 0) continue
@@ -83,6 +84,11 @@ class AddressParser(
         keywords.filter { it.isNotBlank() }.maxOfOrNull { text.lastIndexOf(it) } ?: -1
 
     companion object {
+        /** 실제 쿠팡 화면에서 주소 앞에 키워드가 4~5줄 떨어져 나오기도 했다. */
+        const val LOOKBACK = 6
+        /** 쿠팡 화면의 단추·제목 글자 (가게 이름이 아님). */
+        val UI_WORDS = setOf("지도", "나침반", "NAVER", "배달목록", "신규 주문", "픽업", "복사", "주문 번호",
+            "매장찾기 팁", "매장 픽업", "문제 해결", "배정 취소하기", "매장 도착", "고객님께 배달중", "배달 방법")
         // 이름이 2글자 이상이거나(강남대로·역삼동), 앞에 시/구/군이 있으면(중구 명동) 주소로 본다.
         // 뒤에 km·원·분 같은 단위가 붙으면 주소가 아니다 ("거리 2.3km", "추가 2개").
         val ADDRESS = Regex(
@@ -94,38 +100,3 @@ class AddressParser(
     }
 }
 
-/**
- * 포인트 읽기: "1,234P", "1,234 P", "포인트 1,234", "1,234 포인트".
- * 숫자가 키워드 바로 옆(같은 글자 또는 바로 다음 글자)에 있어야 한다.
- */
-class PointParser(
-    private val keywords: List<String> = listOf("포인트"),
-    private val suffixes: List<String> = listOf("P"),
-) {
-    fun parse(texts: List<String>): Pair<Int, String>? {
-        val lines = texts.map { it.trim() }.filter { it.isNotEmpty() }
-        for ((i, line) in lines.withIndex()) {
-            for (s in suffixes.filter { it.isNotBlank() }) {
-                val m = Regex("(?<![0-9,.])([0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)\\s*" + Regex.escape(s) + "(?![A-Za-z])")
-                    .find(line)
-                if (m != null) return num(m.groupValues[1])?.let { it to line }
-            }
-            for (k in keywords.filter { it.isNotBlank() }) {
-                if (!line.contains(k)) continue
-                NUM.find(line.substringAfter(k))?.let { m -> return num(m.value)?.let { it to line } }
-                NUM.findAll(line.substringBefore(k)).lastOrNull()?.let { m -> return num(m.value)?.let { it to line } }
-                // 숫자가 다음 줄에 따로 있는 경우 ("포인트" / "1,234")
-                lines.getOrNull(i + 1)?.let { next ->
-                    if (next.length <= 15) NUM.find(next)?.let { m -> return num(m.value)?.let { it to "$line $next" } }
-                }
-            }
-        }
-        return null
-    }
-
-    private fun num(s: String) = s.replace(",", "").toIntOrNull()
-
-    companion object {
-        val NUM = Regex("(?<![0-9,.])([0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?![0-9])")
-    }
-}

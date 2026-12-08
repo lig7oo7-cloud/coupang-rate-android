@@ -2,6 +2,7 @@ package com.lig7o.coupangrate
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.lig7o.coupangrate.core.CoupangDefaults
 import com.lig7o.coupangrate.core.RateResult
 import com.lig7o.coupangrate.core.compute
 import java.util.Calendar
@@ -140,6 +141,10 @@ class Store(context: Context) {
         get() = kw(K_ADDR_DROP_KW, DEFAULT_ADDR_DROP_KW)
         set(v) = prefs.edit().putString(K_ADDR_DROP_KW, v).apply()
 
+    var orderKeywords: String
+        get() = kw(K_ORDER_KW, DEFAULT_ORDER_KW)
+        set(v) = prefs.edit().putString(K_ORDER_KW, v).apply()
+
     var pointKeywords: String
         get() = kw(K_POINT_KW, DEFAULT_POINT_KW)
         set(v) = prefs.edit().putString(K_POINT_KW, v).apply()
@@ -158,6 +163,23 @@ class Store(context: Context) {
         context.applicationContext.getSharedPreferences("diag", Context.MODE_PRIVATE)
     fun diag(key: String, value: String) { diagPrefs.edit().putString(key, value).apply() }
     fun diag(key: String): String? = diagPrefs.getString(key, null)
+
+    /** 포인트 목표 (예: "4000P 필요"). 홈 화면의 "50P 남음"으로 누적 포인트를 계산하는 데 쓴다. */
+    var pointsNeeded: Int
+        get() = prefs.getInt("points_needed", 0)
+        set(v) = prefs.edit().putInt("points_needed", v).apply()
+
+    /**
+     * 실제 쿠팡 화면 글자에 맞춘 새 기본 키워드를 쓰도록, 예전 판에서 저장해 둔 키워드는 한 번 지운다.
+     * (예전 기본값은 실제 화면과 달라서 판정이 안 됐다)
+     */
+    fun migrateKeywords() {
+        if (prefs.getInt("kw_version", 0) >= KW_VERSION) return
+        val e = prefs.edit()
+        listOf(K_OFFER_KW, K_ACCEPT_KW, K_REJECT_KW, K_AFTER_KW, K_AFTER_REJECT_KW, K_ADDR_PICKUP_KW,
+            K_ADDR_DROP_KW, K_ORDER_KW, K_POINT_KW, K_POINT_SUFFIX, K_DONE_KW, K_ON_KW, K_OFF_KW).forEach { e.remove(it) }
+        e.putInt("kw_version", KW_VERSION).apply()
+    }
 
     var autoCount: Boolean
         get() = prefs.getBoolean(K_AUTO, true)
@@ -247,6 +269,7 @@ class Store(context: Context) {
         const val K_OY = "overlay_y"
         const val K_LEARN = "learning"
         const val K_EVENTS = "events"
+        const val KW_VERSION = 5
         const val K_PAUSED = "paused"
         const val K_FEE_KW = "kw_fee"
         const val K_TOTAL_KW = "kw_total"
@@ -264,22 +287,24 @@ class Store(context: Context) {
         const val K_SHIFT_MS = "shift_ms"
         const val K_ON_SEEN = "on_seen"
         const val K_STOP_MS = "stop_ms"
-        const val DEFAULT_ON_KW = "온, ON, 운행 시작, 운행시작, 배달 시작, 업무 시작, 출근"
-        const val DEFAULT_OFF_KW = "오프, OFF, 운행 종료, 운행종료, 배달 종료, 업무 종료, 퇴근"
+        const val DEFAULT_ON_KW = CoupangDefaults.ON_CLICK
+        const val DEFAULT_OFF_KW = CoupangDefaults.OFF_CLICK
 
         const val K_TIMEOUT = "timeout_sec"
         const val K_AFTER_KW = "kw_after_accept"
-        const val DEFAULT_AFTER_KW = "가게로 이동, 픽업하러, 픽업 이동, 가게 도착, 매장 도착, 픽업 완료, 픽업 예정, 길 안내, 길안내, 배달 시작, 조리 중, 조리중"
+        const val DEFAULT_AFTER_KW = CoupangDefaults.AFTER_ACCEPT
         const val K_AFTER_REJECT_KW = "kw_after_reject"
-        const val DEFAULT_AFTER_REJECT_KW = "거절 사유, 거절 이유, 거절했, 거절되었, 거절 완료"
+        const val DEFAULT_AFTER_REJECT_KW = CoupangDefaults.AFTER_REJECT
         const val K_ADDR_PICKUP_KW = "kw_addr_pickup"
-        const val DEFAULT_ADDR_PICKUP_KW = "가게, 픽업, 매장, 상호"
+        const val DEFAULT_ADDR_PICKUP_KW = CoupangDefaults.ADDR_PICKUP
         const val K_ADDR_DROP_KW = "kw_addr_drop"
-        const val DEFAULT_ADDR_DROP_KW = "고객, 배달지, 도착지, 배달 주소, 전달"
+        const val DEFAULT_ADDR_DROP_KW = CoupangDefaults.ADDR_DROP
+        const val K_ORDER_KW = "kw_order"
+        const val DEFAULT_ORDER_KW = CoupangDefaults.ORDER
         const val K_POINT_KW = "kw_point"
-        const val DEFAULT_POINT_KW = "포인트"
+        const val DEFAULT_POINT_KW = CoupangDefaults.POINT_ACC
         const val K_POINT_SUFFIX = "kw_point_suffix"
-        const val DEFAULT_POINT_SUFFIX = "P"
+        const val DEFAULT_POINT_SUFFIX = CoupangDefaults.POINT_REMAIN
         const val D_SCREEN = "diag_screen"
         const val D_OFFER = "diag_offer"
         const val D_CLICK = "diag_click"
@@ -290,13 +315,13 @@ class Store(context: Context) {
         const val DEFAULT_TOTAL_KW = "총"
         const val DEFAULT_PICKUP_KW = "픽업, 가게"
         const val DEFAULT_DROP_KW = "배달, 고객"
-        const val DEFAULT_DONE_KW = "배달 완료, 배달완료"
+        const val DEFAULT_DONE_KW = CoupangDefaults.DONE
 
         /** 짐작한 기본값. 설정에서 설치된 앱 중 고를 수 있다. */
         const val DEFAULT_PACKAGE = "com.coupang.mobile.eats.courier"
-        const val DEFAULT_OFFER_KW = "배달 요청, 새로운 주문, km, 원"
-        const val DEFAULT_ACCEPT_KW = "수락"
-        const val DEFAULT_REJECT_KW = "거절"
+        const val DEFAULT_OFFER_KW = CoupangDefaults.OFFER
+        const val DEFAULT_ACCEPT_KW = CoupangDefaults.ACCEPT
+        const val DEFAULT_REJECT_KW = CoupangDefaults.REJECT
 
         fun splitKeywords(s: String): List<String> =
             s.split(',', '\n').map { it.trim() }.filter { it.isNotEmpty() }

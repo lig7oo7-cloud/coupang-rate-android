@@ -28,6 +28,7 @@ class MainActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeListe
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         store = Store(this)
+        store.migrateKeywords()
         Apps.guessTargetOnce(this, store)
         val col = Ui.page(this)
 
@@ -194,7 +195,7 @@ class MainActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeListe
         lines += "한 번 수락하면 ${signed(r.ifAccept)}, 거절하면 ${signed(r.ifReject)}"
         detailText.text = lines.joinToString("\n")
         val pt = PointRepo.latest(this)
-        pointText.text = if (pt == null) "포인트: 아직 못 읽음 (쿠팡 앱 오프 화면에서 읽어요)" else {
+        pointText.text = if (pt == null) "포인트: 아직 못 읽음 (쿠팡 앱 '리워드 프로그램' 탭을 한 번 열어 주세요)" else {
             val ch = PointRepo.todayChange(this)
             "최근 포인트 ${TripRepo.won(pt.value)}P (" +
                 java.text.SimpleDateFormat("M/d HH:mm", java.util.Locale.KOREA).format(java.util.Date(pt.timeMs)) + ")" +

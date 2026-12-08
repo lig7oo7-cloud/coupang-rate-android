@@ -30,11 +30,13 @@ class RateAccessibilityService : AccessibilityService(),
     private var lastOffer: OfferSnapshot? = null
     private lateinit var addressParser: com.lig7o.coupangrate.core.AddressParser
     private lateinit var pointParser: com.lig7o.coupangrate.core.PointParser
+    private lateinit var orderParser: com.lig7o.coupangrate.core.OrderNoParser
     /** 콜 앞뒤 화면 기록용: 최근 화면 3개, 콜이 사라진 뒤 남은 기록 수. */
     private val recentScreens = ArrayDeque<List<String>>()
     private var offerWasVisible = false
     private var afterScreensLeft = 0
     private var lastAddrNote = ""
+    private var lastDoneStore: String? = null
     private var lastSwipeLogMs = 0L
     private var lastLearnedOffer = ""
     private val handler = Handler(Looper.getMainLooper())
@@ -58,6 +60,7 @@ class RateAccessibilityService : AccessibilityService(),
         installCrashLogger()
         try {
             store = Store(this)
+            store.migrateKeywords()
             overlay = Overlay(this, store)
             autoStart = AutoStart(this, store) { overlay.notice(it) }
             buildTracker()
@@ -103,14 +106,17 @@ class RateAccessibilityService : AccessibilityService(),
             afterRejectKeywords = Store.splitKeywords(store.afterRejectKeywords),
             afterWindowMs = 8_000,
             timeoutMs = store.timeoutSec * 1000L,
+            isOrderCode = { com.lig7o.coupangrate.core.OrderNoParser.isStandaloneCode(it) },
             onResult = { r -> handler.post { onResult(r) } },
         )
         parser = CoreBridge.parser(store)
         addressParser = com.lig7o.coupangrate.core.AddressParser(
             Store.splitKeywords(store.addrPickupKeywords), Store.splitKeywords(store.addrDropKeywords),
         )
+        orderParser = com.lig7o.coupangrate.core.OrderNoParser(Store.splitKeywords(store.orderKeywords))
         pointParser = com.lig7o.coupangrate.core.PointParser(
-            Store.splitKeywords(store.pointKeywords), Store.splitKeywords(store.pointSuffixes),
+            accumulatedKeywords = Store.splitKeywords(store.pointKeywords),
+            remainingKeywords = Store.splitKeywords(store.pointSuffixes),
         )
     }
 
@@ -216,7 +222,16 @@ class RateAccessibilityService : AccessibilityService(),
         // 온/오프 감지는 멈춤 상태에서도 한다 (쿠팡에서 온 하면 자동 시작).
         if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) autoStart.onWindow(pkg)
         if (isClick && target) autoStart.onTargetClick(clickText, event)
-        if (store.paused) return
+        if (store.paused) {
+            // 멈춤 중에도 쿠팡 화면은 읽어서 온라인으로 바뀌는지 본다 (자동 시작).
+            if (target && (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
+                    event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)) {
+                val wasPending = pendingScreenPkg != null
+                pendingScreenPkg = pkg
+                if (!wasPending) reader?.postDelayed(screenTask, 600)
+            }
+            return
+        }
         val learn = shouldLearn(pkg)
         if (!target && pkg.contains("coupang", ignoreCase = true)) diag(Store.D_OTHER_PKG, pkg)
         if (!target && !learn) return
@@ -298,6 +313,7 @@ class RateAccessibilityService : AccessibilityService(),
     }
 
     private fun processScreen(pkg: String, texts: List<String>, now: Long) {
+        if (isTarget(pkg)) autoStart.onTargetScreen(texts)
         if (store.paused) return
         val snap = CoreBridge.parse(parser, texts, now)
         if (shouldLearn(pkg)) {
@@ -316,26 +332,43 @@ class RateAccessibilityService : AccessibilityService(),
         val isOffer = offerVisible(texts)
         logCallContext(texts, isOffer)
         val addr = addressParser.parse(texts)
+        val orderNo = orderParser.parse(texts)
         if (isOffer) {
             diag(Store.D_OFFER, CoreBridge.offerLine(snap).ifEmpty { "금액 못 읽음" })
-            val withAddr = snap.copy(storeName = addr.storeName, pickupAddr = addr.pickupAddress, dropAddr = addr.dropAddress)
+            val withAddr = snap.copy(storeName = addr.storeName, pickupAddr = addr.pickupAddress,
+                dropAddr = addr.dropAddress, orderNo = orderNo)
             if (snap.fee != null || snap.distanceKm != null) lastOffer = withAddr
             overlay.setOffer(lastOffer ?: withAddr)
         } else {
             overlay.setOffer(null)
             // 배달 중 화면: 가게 이름·주소를 진행 중 배달에 저장
-            if (addr.pickupAddress != null || addr.dropAddress != null || addr.storeName != null) {
-                TripRepo.fillAddress(this, addr.storeName, addr.pickupAddress, addr.dropAddress)
+            if (addr.pickupAddress != null || addr.dropAddress != null || addr.storeName != null || orderNo != null) {
+                TripRepo.fillAddress(this, addr.storeName, addr.pickupAddress, addr.dropAddress, orderNo)
             }
-            // 포인트: 콜·배달 중이 아닐 때 화면에서 읽는다 (오프 상태 화면 등)
-            if (TripRepo.openTrips(this).isEmpty()) {
-                pointParser.parse(texts)?.let { (v, raw) ->
-                    if (PointRepo.add(this, v, raw)) LearnLog.note(this, "포인트 읽음: ${v}P (글자: $raw)")
+            // 포인트: "3000P 누적"(리워드 탭)을 그대로, 없으면 홈의 "50P 남음"으로 (목표 - 남음) 계산
+            pointParser.parse(texts)?.let { p ->
+                p.needed?.let { if (it > 0) store.pointsNeeded = it }
+                val need = p.needed ?: store.pointsNeeded
+                val value = p.accumulated ?: p.remaining?.let { r -> if (need > 0) need - r else null }
+                val raw = if (p.accumulated != null) p.raw else "${p.raw} (목표 ${need}P - 남음)"
+                if (value != null && PointRepo.add(this, value, raw)) LearnLog.note(this, "포인트 읽음: ${value}P (글자: $raw)")
+            }
+            // 배달 완료 화면 ("가게이름 배달 완료" + 금액): 그 가게의 진행 중 배달을 마감
+            com.lig7o.coupangrate.core.ScreenMarks.deliveredStore(texts, Store.splitKeywords(store.doneKeywords))
+                ?.let { storeName ->
+                    if (storeName != lastDoneStore) {
+                        lastDoneStore = storeName
+                        val t = TripRepo.closeByStore(this, storeName)
+                        if (t != null) {
+                            LocationService.sync(this)
+                            LearnLog.note(this, "배달 완료 화면 감지: $storeName · 실제 ${TripRepo.km(t.realKm)}km")
+                            overlay.refreshTrip()
+                        }
+                    }
                 }
-            }
         }
-        val addrNote = "가게=${addr.storeName ?: "-"} 픽업=${addr.pickupAddress ?: "-"} 배달=${addr.dropAddress ?: "-"}"
-        if ((addr.pickupAddress != null || addr.dropAddress != null) && addrNote != lastAddrNote) {
+        val addrNote = "가게=${addr.storeName ?: "-"} 픽업=${addr.pickupAddress ?: "-"} 배달=${addr.dropAddress ?: "-"} 주문번호=${orderNo ?: "-"}"
+        if ((addr.pickupAddress != null || addr.dropAddress != null || orderNo != null) && addrNote != lastAddrNote) {
             lastAddrNote = addrNote
             LearnLog.note(this, "읽은 주소: $addrNote")
         }
@@ -437,7 +470,7 @@ class RateAccessibilityService : AccessibilityService(),
             Store.K_OFFER_KW, Store.K_ACCEPT_KW, Store.K_REJECT_KW, Store.K_PACKAGE,
             Store.K_FEE_KW, Store.K_TOTAL_KW, Store.K_PICKUP_KW, Store.K_DROP_KW,
             Store.K_TIMEOUT, Store.K_AFTER_KW, Store.K_AFTER_REJECT_KW, Store.K_ADDR_PICKUP_KW,
-            Store.K_ADDR_DROP_KW, Store.K_POINT_KW, Store.K_POINT_SUFFIX -> buildTracker()
+            Store.K_ADDR_DROP_KW, Store.K_ORDER_KW, Store.K_POINT_KW, Store.K_POINT_SUFFIX -> buildTracker()
             TripRepo.K_VERSION -> overlay.refreshTrip()
             Store.K_OVERLAY, Store.K_PAUSED -> {
                 if (store.paused) {
