@@ -190,6 +190,7 @@ class Overlay(private val ctx: Context, private val store: Store) {
         if (o != null) {
             // 콜이 떠 있는 동안은 금액·거리를 크게
             label.text = CoreBridge.offerLine(o).ifEmpty { "콜 금액·거리 못 읽음" } +
+                (CoreBridge.bundleLine(o)?.let { "\n$it" } ?: "") +
                 if (compact) "" else "\n" + Store.summary(r)
             label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 21f)
             bg.setColor(Color.argb(230, 20, 60, 120))
@@ -217,7 +218,12 @@ class Overlay(private val ctx: Context, private val store: Store) {
         val err = LocationService.lastError
         if (open.isEmpty()) { tripRow.visibility = View.GONE; return }
         tripRow.visibility = View.VISIBLE
-        val km = open.joinToString(" / ") { TripRepo.km(it.realKm) + "km" + (it.orderNo?.let { n -> " #$n" } ?: "") }
+        // 묶음은 한 덩어리로: "📦묶음 3건 2.1km", 나머지는 건마다
+        val parts = open.groupBy { it.bundleId ?: -it.id }.values.map { g ->
+            if (g.first().bundleId != null) "📦묶음 ${g.size}건 " + TripRepo.km(TripRepo.bundleRealKm(g)) + "km"
+            else TripRepo.km(g.first().realKm) + "km" + (g.first().orderNo?.let { n -> " #$n" } ?: "")
+        }
+        val km = parts.joinToString(" / ")
         tripText.text = (if (open.size > 1) "🚗 배달 ${open.size}건 " else "🚗 배달 중 ") + km +
             (if (err != null) "\n⚠ $err" else "")
     }

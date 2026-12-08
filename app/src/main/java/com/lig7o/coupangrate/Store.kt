@@ -63,7 +63,7 @@ class Store(context: Context) {
 
     /** 묶음 배달: 켜면 다음 콜을 수락해도 이전 기록을 마감하지 않고 겹쳐서 각각 잰다. */
     var bundleMode: Boolean
-        get() = prefs.getBoolean(K_BUNDLE, false)
+        get() = prefs.getBoolean(K_BUNDLE, true)
         set(v) = prefs.edit().putBoolean(K_BUNDLE, v).apply()
 
     /** 자동 시작 기준: "click" = 온 버튼 누를 때, "screen" = 쿠팡 앱이 화면에 뜰 때 */

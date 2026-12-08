@@ -22,6 +22,10 @@ class OrderNoParser(
         return lines.firstOrNull { isStandaloneCode(it) }
     }
 
+    /** 화면에 보이는 서로 다른 주문번호 (배달목록 전체 화면은 여러 개라서 한 배달에 넣으면 안 된다). */
+    fun allCodes(texts: List<String>): Set<String> =
+        texts.map { it.trim() }.filter { isStandaloneCode(it) }.toSet()
+
     companion object {
         private val CODE_IN = Regex("(?<![0-9A-Za-z])[0-9A-Z]{6}(?![0-9A-Za-z])")
         private val CODE_ONLY = Regex("[0-9A-Z]{6}")
@@ -80,6 +84,8 @@ class PointParser(
  *    ("배달 완료 사진", "배달 완료 후 인증 사진을…" 은 사진 단계라 완료가 아니다)
  */
 object ScreenMarks {
+    private val NOT_STORE = listOf("밀어서", "밀어서 픽업", "다음", "확인")
+
     fun hasAny(texts: List<String>, keywords: List<String>) =
         texts.any { t -> keywords.any { it.isNotBlank() && t.contains(it) } }
 
@@ -87,9 +93,51 @@ object ScreenMarks {
     fun deliveredStore(texts: List<String>, doneWords: List<String>): String? {
         for (t in texts.map { it.trim() }) {
             for (w in doneWords.filter { it.isNotBlank() }) {
-                if (t.endsWith(w) && t.length > w.length + 1) return t.removeSuffix(w).trim()
+                if (!t.endsWith(w) || t.length <= w.length + 1) continue
+                val name = t.removeSuffix(w).trim()
+                // "밀어서 배달 완료" 는 완료 단추(밀기)이지 완료 화면이 아니다 (실기기 2026-12-08 오후).
+                if (NOT_STORE.any { name == it || name.startsWith("$it ") || name.endsWith(" $it") }) continue
+                return name
             }
         }
         return null
+    }
+}
+
+/** 묶음 콜 안의 주문 하나. */
+data class BundleOrder(val store: String, val fee: Int?, val points: Int?)
+
+/**
+ * 묶음(멀티) 콜 읽기. 실기기 기록(2026-12-08 오후)의 묶음 콜 화면 모양:
+ *   "즉시배정 / 멀티 / 상세 / 합계금액 / 합계P / … / 주문 3건 / 배달거리 4.9km /
+ *    가게A / 금액A / 포인트A / 가게B / 금액B / 포인트B / 가게C / 금액C / 포인트C / 주문 수락"
+ * 콜 하나에 주문이 여러 건 들어 있고, 수락도 한 번이다.
+ */
+object BundleParser {
+    private val COUNT = Regex("주문\\s*(\\d+)\\s*건")
+    private val FEE = Regex("^([0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)\\s*원$")
+    private val PTS = Regex("^([0-9]+)\\s*P$")
+
+    /** 주문 2건 이상인 묶음 콜이면 주문 목록, 아니면 null. */
+    fun parse(texts: List<String>): List<BundleOrder>? {
+        val lines = texts.map { it.trim() }.filter { it.isNotEmpty() }
+        val ci = lines.indexOfFirst { COUNT.containsMatchIn(it) }
+        if (ci < 0) return null
+        val n = COUNT.find(lines[ci])!!.groupValues[1].toInt()
+        if (n < 2) return null
+        var i = ci + 1
+        if (i < lines.size && lines[i].contains("배달거리")) i++
+        val out = mutableListOf<BundleOrder>()
+        while (i < lines.size && out.size < n) {
+            val name = lines[i]
+            if (name.contains("수락") || FEE.matches(name) || PTS.matches(name)) break
+            val fee = lines.getOrNull(i + 1)?.let { FEE.find(it)?.groupValues?.get(1)?.replace(",", "")?.toIntOrNull() }
+            var next = i + 1 + (if (fee != null) 1 else 0)
+            val pts = lines.getOrNull(next)?.let { PTS.find(it)?.groupValues?.get(1)?.toIntOrNull() }
+            if (pts != null) next++
+            out += BundleOrder(name, fee, pts)
+            i = next
+        }
+        return out.takeIf { it.size >= 2 }
     }
 }

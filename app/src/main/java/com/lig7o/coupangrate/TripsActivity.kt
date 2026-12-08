@@ -77,11 +77,13 @@ class TripsActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeList
         val all = TripRepo.all(this).sortedByDescending { it.startMs }
         val today = all.filter { it.startMs >= TripRepo.startOfToday() }
         val fee = today.sumOf { it.fee ?: 0 }
-        val ckm = today.sumOf { it.coupangKm ?: 0.0 }
-        val rkm = today.sumOf { it.realKm }
+        // 묶음은 같은 길을 함께 달리므로 거리는 묶음마다 한 번만 센다.
+        val units = TripRepo.units(today)
+        val ckm = units.sumOf { it.coupangKm ?: 0.0 }
+        val rkm = units.sumOf { it.realKm }
         // 평균 원/km 는 금액과 거리가 둘 다 있는 건만으로 계산한다.
-        val withFeeC = today.filter { it.fee != null && (it.coupangKm ?: 0.0) > 0 }
-        val withFeeR = today.filter { it.fee != null && it.realKm > 0 }
+        val withFeeC = units.filter { it.fee != null && (it.coupangKm ?: 0.0) > 0 }
+        val withFeeR = units.filter { it.fee != null && it.realKm > 0 }
         val avgC = CoreBridge.wonPerKm(withFeeC.sumOf { it.fee!! }, withFeeC.sumOf { it.coupangKm!! })
         val avgR = CoreBridge.wonPerKm(withFeeR.sumOf { it.fee!! }, withFeeR.sumOf { it.realKm })
         totalBox.text = "오늘 ${today.size}건 · ${TripRepo.won(fee)}원\n" +
@@ -103,16 +105,45 @@ class TripsActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeList
         }
         // 날짜별로 묶어서 보여 준다 (오늘 / 어제 / 날짜)
         var lastDay = ""
+        var lastBundle: Long? = null
         for (t in shown.take(300)) {
             val day = dayLabel(t.startMs)
             if (day != lastDay) {
                 lastDay = day
+                lastBundle = null
                 listBox.addView(Ui.gap(this, 16f))
                 listBox.addView(Ui.text(this, "📅 $day", 22f, bold = true, color = Ui.BLUE))
+            }
+            if (t.bundleId != null && t.bundleId != lastBundle) {
+                lastBundle = t.bundleId
+                listBox.addView(Ui.gap(this, 10f))
+                listBox.addView(bundleCard(all.filter { it.bundleId == t.bundleId }))
             }
             listBox.addView(Ui.gap(this, 8f))
             listBox.addView(tripCard(t))
         }
+    }
+
+    /** 묶음 머리 카드: 합계 금액·쿠팡 거리·실제 거리(같이 달린 길은 한 번만)·원/km. */
+    private fun bundleCard(g: List<Trip>): LinearLayout {
+        val card = Ui.card(this, 0xFFE3F2FD.toInt())
+        val u = TripRepo.units(g).first()
+        val open = g.any { it.open }
+        card.addView(Ui.text(this, "📦 묶음 ${g.first().bundleSize ?: g.size}건" + (if (open) "  🚗 진행 중" else ""),
+            21f, bold = true, color = Ui.BLUE))
+        card.addView(Ui.text(this, "합계 " + (u.fee?.let { TripRepo.won(it) + "원" } ?: "?") +
+            " · 쿠팡 ${u.coupangKm?.let { TripRepo.km(it) + "km" } ?: "?"} · 실제 ${TripRepo.km(u.realKm)}km", 20f, bold = true))
+        CoreBridge.diff(u.coupangKm, u.realKm)?.let { (km, _) ->
+            val sign = if (km > 0) "+" else ""
+            card.addView(Ui.text(this, "차이 $sign${TripRepo.km(km)}km", 18f, bold = true,
+                color = if (km > 0.05) Ui.RED else Ui.GREEN))
+        }
+        val wc = CoreBridge.wonPerKm(u.fee, u.coupangKm)
+        val wr = CoreBridge.wonPerKm(u.fee, u.realKm)
+        card.addView(Ui.text(this,
+            "원/km: 쿠팡 기준 ${wc?.let { TripRepo.won(it) } ?: "-"} · 실제 기준 ${wr?.let { TripRepo.won(it) } ?: "-"}", 17f))
+        card.addView(Ui.text(this, "같이 달린 길은 한 번만 셉니다. 아래는 주문별 가게·주소·주문번호.", 14f, color = Ui.GRAY))
+        return card
     }
 
     private fun tripCard(t: Trip): LinearLayout {
@@ -128,6 +159,13 @@ class TripsActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeList
         if (t.orderNo == null && t.storeName == null && t.pickupAddr == null && t.dropAddr == null &&
             com.lig7o.coupangrate.core.Retention.expired(t.startMs, System.currentTimeMillis(), store.retentionDays)) {
             card.addView(Ui.text(this, "(보관 기간이 지나 주소·주문번호는 지웠어요)", 15f, color = Ui.GRAY))
+        }
+        if (t.bundleId != null) {
+            // 묶음의 한 건: 금액만 따로, 거리는 위 묶음 합계로 본다.
+            card.addView(Ui.text(this, (t.fee?.let { TripRepo.won(it) + "원" } ?: "금액 ?") +
+                " · 📦 묶음 ${t.bundleSize ?: "?"}건 중 하나 (거리는 위 묶음 합계)", 18f, bold = true))
+            card.setOnClickListener { edit(t) }
+            return card
         }
         card.addView(Ui.text(this,
             (t.fee?.let { TripRepo.won(it) + "원" } ?: "금액 ?") +

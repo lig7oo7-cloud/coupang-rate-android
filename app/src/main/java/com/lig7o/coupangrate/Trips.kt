@@ -26,6 +26,11 @@ data class Trip(
     val pickupAddr: String? = null,
     val dropAddr: String? = null,
     val orderNo: String? = null,
+    /** 묶음(멀티) 콜이면 같은 묶음끼리 같은 번호. 묶음 전체 금액·쿠팡거리·건수. */
+    val bundleId: Long? = null,
+    val bundleSize: Int? = null,
+    val bundleFee: Int? = null,
+    val bundleKm: Double? = null,
 ) {
     val open get() = endMs == null
 }
@@ -82,6 +87,19 @@ object TripRepo {
     fun start(ctx: Context, offer: OfferSnapshot?, closePrevious: Boolean, now: Long = System.currentTimeMillis()): Trip {
         val list = load(ctx)
         if (closePrevious) closeAllLocked(ctx, now)
+        val bundle = offer?.bundle
+        if (bundle != null && bundle.size >= 2) {
+            // 묶음 콜: 주문마다 한 건씩. 같은 묶음 번호로 묶고, 쿠팡 거리·합계 금액은 묶음에 둔다.
+            val made = bundle.mapIndexed { k, b ->
+                Trip(
+                    id = now + k, startMs = now, fee = b.fee, coupangKm = null, storeName = b.store,
+                    bundleId = now, bundleSize = bundle.size, bundleFee = offer.fee, bundleKm = offer.distanceKm,
+                )
+            }
+            made.forEach { list += it; pointCache[it.id] = mutableListOf() }
+            save(ctx)
+            return made.first()
+        }
         val t = Trip(
             id = now, startMs = now,
             fee = offer?.fee, coupangKm = offer?.distanceKm,
@@ -219,6 +237,10 @@ object TripRepo {
         t.pickupAddr?.let { put("paddr", it) }
         t.dropAddr?.let { put("daddr", it) }
         t.orderNo?.let { put("order", it) }
+        t.bundleId?.let { put("bid", it) }
+        t.bundleSize?.let { put("bn", it) }
+        t.bundleFee?.let { put("bfee", it) }
+        t.bundleKm?.let { put("bkm", it) }
     }
 
     private fun fromJson(o: JSONObject) = Trip(
@@ -233,6 +255,10 @@ object TripRepo {
         pickupAddr = o.optString("paddr").ifEmpty { null },
         dropAddr = o.optString("daddr").ifEmpty { null },
         orderNo = o.optString("order").ifEmpty { null },
+        bundleId = if (o.has("bid")) o.getLong("bid") else null,
+        bundleSize = if (o.has("bn")) o.getInt("bn") else null,
+        bundleFee = if (o.has("bfee")) o.getInt("bfee") else null,
+        bundleKm = if (o.has("bkm")) o.getDouble("bkm") else null,
     )
 
     /**
@@ -240,8 +266,22 @@ object TripRepo {
      * 다음 콜을 받으면 쿠팡에서 앞 주소를 다시 볼 수 없어서 읽히는 대로 저장해 둔다.
      */
     @Synchronized
-    fun fillAddress(ctx: Context, store: String?, pickup: String?, drop: String?, orderNo: String? = null): Boolean {
+    fun fillAddress(ctx: Context, store: String?, pickup: String?, drop: String?, orderNo: String? = null,
+                    codesOnScreen: Int = if (orderNo != null) 1 else 0): Boolean {
         val list = load(ctx)
+        // 배달목록 전체 화면(주문번호가 여러 개)은 어느 배달 것인지 알 수 없어 쓰지 않는다.
+        if (codesOnScreen >= 2) return false
+        // 묶음: 주문번호가 아직 없는 진행 중 배달 중 가게 이름이 같은 것에 넣는다.
+        if (orderNo != null && store != null && list.none { it.open && it.orderNo == orderNo }) {
+            val k = list.indexOfFirst { it.open && it.orderNo == null && it.storeName != null && sameStore(it.storeName, store) }
+            if (k >= 0) {
+                val t0 = list[k]
+                list[k] = t0.copy(orderNo = orderNo, pickupAddr = t0.pickupAddr ?: pickup, dropAddr = t0.dropAddr ?: drop)
+                save(ctx); return true
+            }
+        }
+        // 묶음인데 어느 주문인지 모르면 넣지 않는다 (엉뚱한 주문에 주소가 들어가지 않게).
+        if (orderNo == null && list.count { it.open && it.bundleId != null } > 1) return false
         // 이미 다른 진행 중 배달에 저장된 주문번호면 그 배달 화면이므로 새 배달에 넣지 않는다.
         if (orderNo != null && list.any { it.open && it.orderNo == orderNo }) {
             val j = list.indexOfLast { it.open && it.orderNo == orderNo }
@@ -266,11 +306,29 @@ object TripRepo {
         return true
     }
 
+    private fun sameStore(a: String, b: String): Boolean {
+        val x = a.replace(" ", ""); val y = b.replace(" ", "")
+        return x == y || x.contains(y) || y.contains(x)
+    }
+
+    /** 계산 단위: 묶음은 한 덩어리(합계 금액, 묶음 쿠팡거리, 묶음 실제거리), 나머지는 건마다. */
+    data class Leg(val fee: Int?, val coupangKm: Double?, val realKm: Double)
+
+    fun units(trips: List<Trip>): List<Leg> =
+        trips.groupBy { it.bundleId ?: -it.id }.values.map { g ->
+            val f = g.first()
+            if (f.bundleId == null) Leg(f.fee, f.coupangKm, f.realKm)
+            else Leg(g.mapNotNull { it.fee }.takeIf { it.isNotEmpty() }?.sum() ?: f.bundleFee, f.bundleKm, bundleRealKm(g))
+        }
+
+    /** 묶음별 실제 거리: 묶음의 주문들은 같은 길을 함께 달리므로 가장 긴 값(=묶음 전체)을 묶음 거리로 본다. */
+    fun bundleRealKm(trips: List<Trip>): Double = trips.maxOfOrNull { it.realKm } ?: 0.0
+
     fun csvShareIntent(ctx: Context): Intent? {
         val list = all(ctx)
         if (list.isEmpty()) return null
         val f = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.KOREA)
-        val sb = StringBuilder("﻿시작,끝,금액(원),쿠팡거리(km),실제거리(km),차이(km),차이(%),원/km(쿠팡),원/km(실제),가게,픽업 주소,배달 주소,주문번호\n")
+        val sb = StringBuilder("﻿시작,끝,금액(원),쿠팡거리(km),실제거리(km),차이(km),차이(%),원/km(쿠팡),원/km(실제),가게,픽업 주소,배달 주소,주문번호,묶음\n")
         for (t in list.sortedBy { it.startMs }) {
             val d = CoreBridge.diff(t.coupangKm, t.realKm)
             sb.append(listOf(
@@ -280,6 +338,7 @@ object TripRepo {
                 CoreBridge.wonPerKm(t.fee, t.coupangKm)?.toString() ?: "",
                 CoreBridge.wonPerKm(t.fee, t.realKm)?.toString() ?: "",
                 csv(t.storeName), csv(t.pickupAddr), csv(t.dropAddr), csv(t.orderNo),
+                t.bundleId?.let { csv("묶음 ${t.bundleSize}건 합계 ${t.bundleFee ?: ""}원 ${t.bundleKm?.let { k -> km(k) } ?: ""}km") } ?: "",
             ).joinToString(",")).append('\n')
         }
         val dir = File(ctx.cacheDir, "share").apply { mkdirs() }
@@ -316,4 +375,6 @@ data class OfferSnapshot(
     val pickupAddr: String? = null,
     val dropAddr: String? = null,
     val orderNo: String? = null,
+    /** 묶음 콜이면 주문 목록 (2건 이상). */
+    val bundle: List<com.lig7o.coupangrate.core.BundleOrder>? = null,
 )

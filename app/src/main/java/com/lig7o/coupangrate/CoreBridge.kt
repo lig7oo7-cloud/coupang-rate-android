@@ -22,7 +22,8 @@ object CoreBridge {
 
     fun parse(parser: OfferParser, texts: List<String>, timeMs: Long): OfferSnapshot {
         val o = parser.parse(texts)
-        return OfferSnapshot(o.fee, o.distanceKm, o.pickupKm, o.dropKm, o.rawFeeText, o.rawDistText, timeMs)
+        return OfferSnapshot(o.fee, o.distanceKm, o.pickupKm, o.dropKm, o.rawFeeText, o.rawDistText, timeMs,
+            bundle = com.lig7o.coupangrate.core.BundleParser.parse(texts))
     }
 
     fun drivenKm(points: List<GeoPoint>): Double =
@@ -40,9 +41,15 @@ object CoreBridge {
     /** 예: "4,200원 · 2.3km · 1,826원/km" */
     fun offerLine(o: OfferSnapshot): String {
         val parts = mutableListOf<String>()
+        o.bundle?.let { parts += "📦묶음 ${it.size}건" }
         o.fee?.let { parts += TripRepo.won(it) + "원" }
         o.distanceKm?.let { parts += TripRepo.km(it) + "km" }
         wonPerKm(o.fee, o.distanceKm)?.let { parts += TripRepo.won(it) + "원/km" }
         return parts.joinToString(" · ")
+    }
+
+    /** 묶음 콜의 가게별 금액 한 줄 (예: "가게A 8,258 · 가게B 4,806"). */
+    fun bundleLine(o: OfferSnapshot): String? = o.bundle?.joinToString(" · ") { b ->
+        b.store.take(8) + (b.fee?.let { " " + TripRepo.won(it) } ?: "")
     }
 }

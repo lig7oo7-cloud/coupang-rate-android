@@ -320,7 +320,7 @@ class MainActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeListe
         }
         LocationService.lastError?.let { s.addView(Ui.text(this, "⚠ $it", 17f, color = Ui.RED)) }
         s.addView(CheckBox(this).apply {
-            text = "묶음 배달 (다음 콜을 수락해도 앞 배달을 끝내지 않고 각각 재기)"
+            text = "다음 콜을 수락해도 앞 배달을 끝내지 않기 (추천: 배달 완료 화면으로 하나씩 끝남)"
             textSize = 17f
             isChecked = store.bundleMode
             setOnCheckedChangeListener { _, c -> store.bundleMode = c }

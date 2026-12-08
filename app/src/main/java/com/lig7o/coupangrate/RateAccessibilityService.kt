@@ -352,7 +352,8 @@ class RateAccessibilityService : AccessibilityService(),
             overlay.setOffer(null)
             // 배달 중 화면: 가게 이름·주소를 진행 중 배달에 저장
             if (addr.pickupAddress != null || addr.dropAddress != null || addr.storeName != null || orderNo != null) {
-                TripRepo.fillAddress(this, addr.storeName, addr.pickupAddress, addr.dropAddress, orderNo)
+                TripRepo.fillAddress(this, addr.storeName, addr.pickupAddress, addr.dropAddress, orderNo,
+                    com.lig7o.coupangrate.core.OrderNoParser.allCodes(texts).size)
             }
             // 포인트: "3000P 누적"(리워드 탭)을 그대로, 없으면 홈의 "50P 남음"으로 (목표 - 남음) 계산
             pointParser.parse(texts)?.let { p ->
