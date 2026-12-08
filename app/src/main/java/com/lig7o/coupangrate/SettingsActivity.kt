@@ -106,6 +106,9 @@ class SettingsActivity : Activity() {
         kw.addView(Ui.text(this, "고객 주소 앞 글자", 17f))
         val addrD = Ui.field(this, store.addrDropKeywords)
         kw.addView(addrD)
+        kw.addView(Ui.text(this, "주문 취소 글자 (취소가 끝났다는 글자)", 17f))
+        val cancelK = Ui.field(this, store.cancelKeywords)
+        kw.addView(cancelK)
         kw.addView(Ui.text(this, "주문번호 앞 글자", 17f))
         val orderK = Ui.field(this, store.orderKeywords)
         kw.addView(orderK)
@@ -134,6 +137,7 @@ class SettingsActivity : Activity() {
                 store.addrDropKeywords = addrD.text.toString()
                 store.pointKeywords = ptK.text.toString()
                 store.orderKeywords = orderK.text.toString()
+                store.cancelKeywords = cancelK.text.toString()
                 store.pointSuffixes = ptS.text.toString()
                 timeout.text.toString().trim().toIntOrNull()?.takeIf { it in 3..120 }
                     ?.let { store.timeoutSec = it }
@@ -155,6 +159,7 @@ class SettingsActivity : Activity() {
                 addrD.setText(Store.DEFAULT_ADDR_DROP_KW)
                 ptK.setText(Store.DEFAULT_POINT_KW)
                 orderK.setText(Store.DEFAULT_ORDER_KW)
+                cancelK.setText(com.lig7o.coupangrate.core.CancelDetector.DEFAULT_KEYWORDS)
                 ptS.setText(Store.DEFAULT_POINT_SUFFIX)
             },
         ))

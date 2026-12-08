@@ -202,6 +202,48 @@ class RateAccessibilityService : AccessibilityService(),
         if (store.bundleCountsEach) (offer?.bundle?.size ?: 1).coerceAtLeast(1) else 1
 
     private var lastSeenStats = ""
+    private var lastViewedCode: String? = null
+    private var lastCancelKey = ""
+    private var lastCancelLogKey = ""
+    /** 최근 2분 안에 본 '취소' 글자 화면 (사유 화면에서 고른 이유를 짐작하려고). */
+    private var recentCancelTexts: List<String> = emptyList()
+    private var recentCancelMs = 0L
+
+    /**
+     * 수락 뒤 취소: 취소가 끝났다는 글자가 보이면 마지막으로 본 주문(주문번호)을 취소로 표시한다.
+     * 취소된 주문은 수락률에서 수락 그대로 두고, 취소 건수만 따로 센다.
+     * 실기기 취소 화면을 아직 못 봐서 '취소' 글자가 보인 화면은 모두 기록에 남긴다.
+     */
+    private fun checkCancel(texts: List<String>) {
+        val cd = com.lig7o.coupangrate.core.CancelDetector
+        if (cd.mentionsCancel(texts)) {
+            val key = texts.joinToString("|")
+            if (key != lastCancelLogKey) { lastCancelLogKey = key; LearnLog.block(this, "취소 글자 화면", texts) }
+            recentCancelTexts = texts
+            recentCancelMs = SystemClock.elapsedRealtime()
+        }
+        val hit = cd.detect(texts, Store.splitKeywords(store.cancelKeywords)) ?: return
+        val key = hit + "|" + (lastViewedCode ?: "")
+        if (key == lastCancelKey) return
+        lastCancelKey = key
+        val context = if (SystemClock.elapsedRealtime() - recentCancelMs < 120_000) texts + recentCancelTexts else texts
+        val reason = cd.reason(context)
+        val t = TripRepo.cancel(this, lastViewedCode, reason) ?: return
+        LocationService.sync(this)
+        LearnLog.note(this, "취소 감지: '$hit' → ${t.storeName ?: "-"} ${t.orderNo ?: ""} · $reason")
+        DiagLog.add(this, "주문 취소 감지 (${reason})")
+        overlay.notice("취소 1건 기록 (수락률 영향 없음)")
+        overlay.refreshTrip()
+    }
+
+    /** 대기 화면으로 돌아왔을 때, 이번 운행에서 취소된 주문이 있으면 한 번 알려 준다. */
+    private fun noticeCancelsOnce() {
+        val since = store.prefs.getLong("cancel_notice_ms", 0)
+        val n = TripRepo.all(this).count { it.canceled && (it.cancelMs ?: 0) > since }
+        if (n <= 0) return
+        store.prefs.edit().putLong("cancel_notice_ms", System.currentTimeMillis()).apply()
+        overlay.notice("취소 ${n}건 (수락률 영향 없음)")
+    }
 
     /** 쿠팡 화면의 수락률·완료율을 읽어 앱 계산과 비교해 남긴다 (다음에 계산 방식을 맞추려고). */
     private fun recordCoupangStats(texts: List<String>) {
@@ -362,6 +404,8 @@ class RateAccessibilityService : AccessibilityService(),
         logCallContext(texts, isOffer)
         val addr = addressParser.parse(texts)
         val orderNo = orderParser.parse(texts)
+        val codes = com.lig7o.coupangrate.core.OrderNoParser.allCodes(texts)
+        if (codes.size == 1) lastViewedCode = codes.first()
         if (isOffer) {
             diag(Store.D_OFFER, CoreBridge.offerLine(snap).ifEmpty { "금액 못 읽음" })
             val withAddr = snap.copy(storeName = addr.storeName, pickupAddr = addr.pickupAddress,
@@ -395,6 +439,8 @@ class RateAccessibilityService : AccessibilityService(),
                 LearnLog.note(this, "대기 화면이라 열린 배달 ${n}건 마감")
                 overlay.refreshTrip()
             }
+            if (idle) noticeCancelsOnce()
+            checkCancel(texts)
             // 배달 완료 화면 ("가게이름 배달 완료" + 금액): 그 가게의 진행 중 배달을 마감
             com.lig7o.coupangrate.core.ScreenMarks.deliveredStore(texts, Store.splitKeywords(store.doneKeywords))
                 ?.let { storeName ->

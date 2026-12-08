@@ -33,6 +33,10 @@ data class Trip(
     val bundleKm: Double? = null,
     /** 어떻게 끝났는지 (완료 화면 / 대기 화면으로 돌아옴 / 직접 [완료] …). */
     val endReason: String? = null,
+    /** 수락한 뒤 취소된 주문 (수락률에는 수락 그대로, 금액 합계에서는 뺀다). */
+    val canceled: Boolean = false,
+    val cancelReason: String? = null,
+    val cancelMs: Long? = null,
 ) {
     val open get() = endMs == null
 }
@@ -193,6 +197,35 @@ object TripRepo {
         return list[i]
     }
 
+    /**
+     * 주문 취소로 표시하고 (열려 있으면) 마감한다. orderNo 가 있으면 그 주문, 없으면 가장 최근 진행 중 배달.
+     * 취소된 주문을 돌려준다.
+     */
+    @Synchronized
+    fun cancel(ctx: Context, orderNo: String?, reason: String, now: Long = System.currentTimeMillis()): Trip? {
+        val list = load(ctx)
+        var i = if (orderNo != null) list.indexOfLast { it.orderNo == orderNo && !it.canceled } else -1
+        if (i < 0) i = list.indexOfLast { it.open }
+        if (i < 0) return null
+        var t = list[i]
+        if (t.open) t = finish(ctx, t, now, "취소: $reason")
+        t = t.copy(canceled = true, cancelReason = reason, cancelMs = now)
+        list[i] = t
+        save(ctx)
+        return t
+    }
+
+    /** 배달 기록 화면에서 취소 표시를 붙이거나 뗀다. */
+    @Synchronized
+    fun setCanceled(ctx: Context, id: Long, canceled: Boolean, reason: String?, now: Long = System.currentTimeMillis()) {
+        val list = load(ctx)
+        val i = list.indexOfFirst { it.id == id }
+        if (i < 0) return
+        list[i] = list[i].copy(canceled = canceled, cancelReason = if (canceled) reason else null,
+            cancelMs = if (canceled) (list[i].cancelMs ?: now) else null)
+        save(ctx)
+    }
+
     @Synchronized
     fun closeAll(ctx: Context, now: Long = System.currentTimeMillis(), reason: String = "앱 종료"): Int {
         val n = load(ctx).count { it.open }
@@ -246,6 +279,9 @@ object TripRepo {
         t.bundleFee?.let { put("bfee", it) }
         t.bundleKm?.let { put("bkm", it) }
         t.endReason?.let { put("why", it) }
+        if (t.canceled) put("cxl", true)
+        t.cancelReason?.let { put("cxlwhy", it) }
+        t.cancelMs?.let { put("cxlms", it) }
     }
 
     private fun fromJson(o: JSONObject) = Trip(
@@ -265,6 +301,9 @@ object TripRepo {
         bundleFee = if (o.has("bfee")) o.getInt("bfee") else null,
         bundleKm = if (o.has("bkm")) o.getDouble("bkm") else null,
         endReason = o.optString("why").ifEmpty { null },
+        canceled = o.optBoolean("cxl", false),
+        cancelReason = o.optString("cxlwhy").ifEmpty { null },
+        cancelMs = if (o.has("cxlms")) o.getLong("cxlms") else null,
     )
 
     /**
@@ -323,8 +362,10 @@ object TripRepo {
     fun units(trips: List<Trip>): List<Leg> =
         trips.groupBy { it.bundleId ?: -it.id }.values.map { g ->
             val f = g.first()
-            if (f.bundleId == null) Leg(f.fee, f.coupangKm, f.realKm)
-            else Leg(g.mapNotNull { it.fee }.takeIf { it.isNotEmpty() }?.sum() ?: f.bundleFee, f.bundleKm, bundleRealKm(g))
+            // 취소된 주문의 금액은 합계에서 뺀다 (거리는 실제로 달렸으니 남긴다).
+            if (f.bundleId == null) Leg(if (f.canceled) null else f.fee, f.coupangKm, f.realKm)
+            else Leg(g.filter { !it.canceled }.mapNotNull { it.fee }.takeIf { it.isNotEmpty() }?.sum()
+                ?: (if (g.any { it.canceled }) null else f.bundleFee), f.bundleKm, bundleRealKm(g))
         }
 
     /** 묶음별 실제 거리: 묶음의 주문들은 같은 길을 함께 달리므로 가장 긴 값(=묶음 전체)을 묶음 거리로 본다. */

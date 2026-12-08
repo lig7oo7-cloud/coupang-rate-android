@@ -15,7 +15,7 @@ android {
         // 예전 마지막 버전(17)보다 크게 100을 더한다.
         val build = (System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 0) + 100
         versionCode = build
-        versionName = "1.8.$build"
+        versionName = "1.9.$build"
     }
 
     // 공개 저장소에 둔 고정 키(비밀 아님). 매번 같은 키로 서명해야 새 버전을 덮어 설치할 수 있다.

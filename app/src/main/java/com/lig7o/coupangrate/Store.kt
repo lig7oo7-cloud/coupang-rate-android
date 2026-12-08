@@ -185,6 +185,10 @@ class Store(context: Context) {
         thisWeekBase = thisWeekBase + add
     }
 
+    var cancelKeywords: String
+        get() = kw("kw_cancel", com.lig7o.coupangrate.core.CancelDetector.DEFAULT_KEYWORDS)
+        set(v) = prefs.edit().putString("kw_cancel", v).apply()
+
     var afterRejectKeywords: String
         get() = kw(K_AFTER_REJECT_KW, DEFAULT_AFTER_REJECT_KW)
         set(v) = prefs.edit().putString(K_AFTER_REJECT_KW, v).apply()

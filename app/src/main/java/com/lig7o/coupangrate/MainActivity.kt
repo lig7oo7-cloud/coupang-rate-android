@@ -228,7 +228,7 @@ class MainActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeListe
         val seen = store.prefs.getString("coupang_seen", null)
         todayText.text = "오늘: 수락 ${ta}건 · 거절 ${tr}건\n" +
             "지난주 ${lw.rateText()} · 이번주 ${tw.rateText()} · 2주 합산 ${Store.pct(r.rate)}%\n" +
-            "(수락/받은 콜)" + (seen?.let { "\n쿠팡 화면: $it" } ?: "")
+            "(수락/받은 콜)" + (seen?.let { "\n쿠팡 화면: $it" } ?: "") + weekCancelLine()
 
         learnBtn.text = if (store.learning) "배우기 끄기" else "배우기 켜기"
         val kb = LearnLog.size(this) / 1024
@@ -404,6 +404,17 @@ class MainActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeListe
         }.toTypedArray()
         AlertDialog.Builder(this).setTitle("포인트 기록").setItems(lines, null)
             .setPositiveButton("닫기", null).show()
+    }
+
+    /** 이번주 취소 건수와 완료율(참고): 취소는 수락률에 영향 없음, 완료율 = (주문 - 취소) / 주문. */
+    private fun weekCancelLine(): String {
+        val from = store.weekStartMs()
+        val week = TripRepo.all(this).filter { it.startMs >= from }
+        if (week.isEmpty()) return ""
+        val cx = week.count { it.canceled }
+        val done = com.lig7o.coupangrate.core.CancelDetector.completionRate(week.size, cx)
+        return "\n이번주 취소 ${cx}건 (수락률 영향 없음)" +
+            (done?.let { " · 완료율(참고) ${Store.pct(it)}%" } ?: "")
     }
 
     private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_SHORT).show()

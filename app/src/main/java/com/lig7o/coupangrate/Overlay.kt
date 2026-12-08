@@ -31,6 +31,8 @@ class Overlay(private val ctx: Context, private val store: Store) {
     private lateinit var tripRow: LinearLayout
     private lateinit var tripText: TextView
     private lateinit var askRow: LinearLayout
+    private lateinit var cancelRow: LinearLayout
+    private val hideCancel = Runnable { cancelRow.visibility = View.GONE }
     private var onPick: ((Boolean) -> Unit)? = null
     private val hideAsk = Runnable { askRow.visibility = View.GONE; onPick = null }
     private var offer: OfferSnapshot? = null
@@ -92,6 +94,18 @@ class Overlay(private val ctx: Context, private val store: Store) {
             contentDescription = "배달 완료"
             setOnClickListener { finishTrip() }
         }
+        // [취소]: 수락한 뒤 취소된 주문을 직접 표시 (이유를 고르는 줄이 6초 동안 나온다)
+        val cancelBtn = TextView(ctx).apply {
+            text = "취소"
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            val p = dp(6f).toInt()
+            setPadding(p * 2, p, p * 2, p)
+            background = GradientDrawable().apply { cornerRadius = dp(14f); setColor(Color.rgb(200, 50, 40)) }
+            contentDescription = "주문 취소 표시"
+            setOnClickListener { showCancelReasons() }
+        }
         // 콜 결과를 못 읽었을 때 5초 동안 보이는 [수락][거절] 바로 누르기 줄
         fun pill(text: String, color: Int, accept: Boolean) = TextView(ctx).apply {
             this.text = text
@@ -132,6 +146,43 @@ class Overlay(private val ctx: Context, private val store: Store) {
             addView(doneBtn, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT,
             ).apply { marginStart = dp(12f).toInt() })
+            addView(cancelBtn, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { marginStart = dp(8f).toInt() })
+        }
+        fun reasonPill(label: String, reason: String) = TextView(ctx).apply {
+            text = label
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            val p = dp(7f).toInt()
+            setPadding(p * 2, p, p * 2, p)
+            background = GradientDrawable().apply { cornerRadius = dp(14f); setColor(Color.rgb(120, 60, 60)) }
+            setOnClickListener {
+                askHandler.removeCallbacks(hideCancel)
+                hideCancel.run()
+                val t = TripRepo.cancel(ctx, null, reason)
+                LocationService.sync(ctx)
+                LearnLog.note(ctx, "직접 취소 표시: ${t?.storeName ?: "-"} · $reason")
+                notice(if (t == null) "진행 중 배달 없음" else "취소 1건 기록 (수락률 영향 없음)")
+                refreshTrip()
+            }
+        }
+        cancelRow = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(6f).toInt(), 0, 0)
+            visibility = View.GONE
+            addView(TextView(ctx).apply {
+                text = "취소 이유?"
+                setTextColor(Color.WHITE)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            })
+            val lp = { LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { marginStart = dp(10f).toInt() } }
+            addView(reasonPill("조리 지연", com.lig7o.coupangrate.core.CancelDetector.REASON_COOKING), lp())
+            addView(reasonPill("기타", com.lig7o.coupangrate.core.CancelDetector.REASON_OTHER), lp())
         }
         val layout = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
@@ -139,6 +190,7 @@ class Overlay(private val ctx: Context, private val store: Store) {
             setPadding(pad + pad / 2, pad, pad + pad / 2, pad)
             addView(top)
             addView(tripRow)
+            addView(cancelRow)
             addView(askRow)
         }
         params = WindowManager.LayoutParams(
@@ -173,6 +225,13 @@ class Overlay(private val ctx: Context, private val store: Store) {
     }
 
     private val askHandler = Handler(Looper.getMainLooper())
+
+    private fun showCancelReasons() {
+        if (root == null) return
+        cancelRow.visibility = View.VISIBLE
+        askHandler.removeCallbacks(hideCancel)
+        askHandler.postDelayed(hideCancel, 6_000)
+    }
 
     fun hide() {
         if (root != null) { askHandler.removeCallbacks(hideAsk); onPick = null }

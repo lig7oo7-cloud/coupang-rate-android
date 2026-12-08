@@ -41,7 +41,7 @@ class TripsActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeList
             Ui.button(this, "돌아가기", Ui.GRAY, 18f) { finish() },
         ))
         col.addView(Ui.text(this,
-            "빨간 차이 = 실제로 더 많이 달림. 한 건을 누르면 고치거나 지울 수 있어요." +
+            "빨간 차이 = 실제로 더 많이 달림. 한 건을 누르면 고치거나 지울 수 있고, 길게 누르면 취소로 표시해요." +
                 " 가게·주소·주문번호는 ${store.retentionDays}일 보관 뒤 저절로 지워져요.", 15f, color = Ui.GRAY))
         // 주소·주문번호·가게 이름으로 찾기
         search = Ui.field(this, "").apply {
@@ -76,7 +76,9 @@ class TripsActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeList
     private fun refresh() {
         val all = TripRepo.all(this).sortedByDescending { it.startMs }
         val today = all.filter { it.startMs >= TripRepo.startOfToday() }
-        val fee = today.sumOf { it.fee ?: 0 }
+        // 취소된 주문은 금액 합계에서 빼고 따로 보여 준다.
+        val fee = today.filter { !it.canceled }.sumOf { it.fee ?: 0 }
+        val cxToday = today.filter { it.canceled }
         // 묶음은 같은 길을 함께 달리므로 거리는 묶음마다 한 번만 센다.
         val units = TripRepo.units(today)
         val ckm = units.sumOf { it.coupangKm ?: 0.0 }
@@ -86,7 +88,8 @@ class TripsActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeList
         val withFeeR = units.filter { it.fee != null && it.realKm > 0 }
         val avgC = CoreBridge.wonPerKm(withFeeC.sumOf { it.fee!! }, withFeeC.sumOf { it.coupangKm!! })
         val avgR = CoreBridge.wonPerKm(withFeeR.sumOf { it.fee!! }, withFeeR.sumOf { it.realKm })
-        totalBox.text = "오늘 ${today.size}건 · ${TripRepo.won(fee)}원\n" +
+        totalBox.text = "오늘 ${today.size - cxToday.size}건 · ${TripRepo.won(fee)}원\n" +
+            (if (cxToday.isNotEmpty()) "취소 ${cxToday.size}건 (금액 ${TripRepo.won(cxToday.sumOf { it.fee ?: 0 })}원 빠짐)\n" else "") +
             "쿠팡 거리 ${TripRepo.km(ckm)}km · 실제 ${TripRepo.km(rkm)}km\n" +
             "평균 원/km: 쿠팡 ${avgC?.let { TripRepo.won(it) } ?: "-"} · 실제 ${avgR?.let { TripRepo.won(it) } ?: "-"}"
 
@@ -151,7 +154,14 @@ class TripsActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeList
         val time = hmFmt.format(Date(t.startMs)) +
             (t.endMs?.let { " ~ " + hmFmt.format(Date(it)) } ?: "  🚗 진행 중")
         card.addView(Ui.text(this, time, 20f, bold = true))
-        t.endReason?.takeIf { it != "완료 화면" }?.let { card.addView(Ui.text(this, "(마감: $it)", 14f, color = Ui.GRAY)) }
+        if (t.canceled) {
+            (card.background as? android.graphics.drawable.GradientDrawable)?.setColor(0xFFFFEBEE.toInt())
+            card.addView(Ui.text(this, "❌ 취소 · ${t.cancelReason ?: "이유 모름"}" +
+                (t.cancelMs?.let { " · " + hmFmt.format(Date(it)) } ?: "") + "  (수락률 영향 없음, 금액 합계에서 뺌)",
+                17f, bold = true, color = Ui.RED))
+        } else {
+            t.endReason?.takeIf { it != "완료 화면" }?.let { card.addView(Ui.text(this, "(마감: $it)", 14f, color = Ui.GRAY)) }
+        }
         // 배달 실수 확인용: 주문번호·가게·주소를 크게
         t.orderNo?.let { card.addView(Ui.text(this, "주문번호 $it", 24f, bold = true, color = Ui.RED)) }
         t.storeName?.let { card.addView(Ui.text(this, "🏪 $it", 20f, bold = true)) }
@@ -166,6 +176,7 @@ class TripsActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeList
             card.addView(Ui.text(this, (t.fee?.let { TripRepo.won(it) + "원" } ?: "금액 ?") +
                 " · 📦 묶음 ${t.bundleSize ?: "?"}건 중 하나 (거리는 위 묶음 합계)", 18f, bold = true))
             card.setOnClickListener { edit(t) }
+            card.setOnLongClickListener { cancelDialog(t); true }
             return card
         }
         card.addView(Ui.text(this,
@@ -185,6 +196,7 @@ class TripsActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeList
         card.addView(Ui.text(this,
             "원/km: 쿠팡 기준 ${wc?.let { TripRepo.won(it) } ?: "-"} · 실제 기준 ${wr?.let { TripRepo.won(it) } ?: "-"}", 17f))
         card.setOnClickListener { edit(t) }
+        card.setOnLongClickListener { cancelDialog(t); true }
         return card
     }
 
@@ -195,6 +207,22 @@ class TripsActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeList
             ms >= today - com.lig7o.coupangrate.core.Retention.DAY_MS -> "어제 · " + dayFmt.format(Date(ms))
             else -> dayFmt.format(Date(ms))
         }
+    }
+
+    /** 길게 누르면: 이 주문을 취소로 표시하거나 취소 표시를 뗀다. */
+    private fun cancelDialog(t: Trip) {
+        val cd = com.lig7o.coupangrate.core.CancelDetector
+        val b = AlertDialog.Builder(this).setTitle(t.storeName ?: "이 배달")
+        if (t.canceled) {
+            b.setMessage("취소 표시를 뗄까요?")
+                .setPositiveButton("취소 표시 떼기") { _, _ -> TripRepo.setCanceled(this, t.id, false, null) }
+        } else {
+            b.setItems(arrayOf("취소됨: " + cd.REASON_COOKING, "취소됨: " + cd.REASON_OTHER)) { _, i ->
+                TripRepo.setCanceled(this, t.id, true, if (i == 0) cd.REASON_COOKING else cd.REASON_OTHER)
+                toast("취소로 표시했어요 (수락률 영향 없음)")
+            }
+        }
+        b.setNegativeButton("닫기", null).show()
     }
 
     private fun edit(t: Trip) {
