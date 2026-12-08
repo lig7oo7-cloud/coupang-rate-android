@@ -22,6 +22,9 @@ data class Trip(
     val dropKm: Double? = null,
     val realKm: Double = 0.0,
     val points: Int = 0,
+    val storeName: String? = null,
+    val pickupAddr: String? = null,
+    val dropAddr: String? = null,
 ) {
     val open get() = endMs == null
 }
@@ -82,6 +85,7 @@ object TripRepo {
             id = now, startMs = now,
             fee = offer?.fee, coupangKm = offer?.distanceKm,
             pickupKm = offer?.pickupKm, dropKm = offer?.dropKm,
+            storeName = offer?.storeName, pickupAddr = offer?.pickupAddr, dropAddr = offer?.dropAddr,
         )
         list += t
         pointCache[t.id] = mutableListOf()
@@ -180,6 +184,9 @@ object TripRepo {
         t.pickupKm?.let { put("pkm", it) }
         t.dropKm?.let { put("dkm", it) }
         put("rkm", t.realKm); put("pts", t.points)
+        t.storeName?.let { put("store", it) }
+        t.pickupAddr?.let { put("paddr", it) }
+        t.dropAddr?.let { put("daddr", it) }
     }
 
     private fun fromJson(o: JSONObject) = Trip(
@@ -190,13 +197,37 @@ object TripRepo {
         pickupKm = if (o.has("pkm")) o.getDouble("pkm") else null,
         dropKm = if (o.has("dkm")) o.getDouble("dkm") else null,
         realKm = o.optDouble("rkm", 0.0), points = o.optInt("pts", 0),
+        storeName = o.optString("store").ifEmpty { null },
+        pickupAddr = o.optString("paddr").ifEmpty { null },
+        dropAddr = o.optString("daddr").ifEmpty { null },
     )
+
+    /**
+     * 배달 중 화면에서 읽은 가게 이름·주소를 가장 최근 진행 중 배달에 채운다 (비어 있는 칸만).
+     * 다음 콜을 받으면 쿠팡에서 앞 주소를 다시 볼 수 없어서 읽히는 대로 저장해 둔다.
+     */
+    @Synchronized
+    fun fillAddress(ctx: Context, store: String?, pickup: String?, drop: String?): Boolean {
+        val list = load(ctx)
+        val i = list.indexOfLast { it.open }
+        if (i < 0) return false
+        val t = list[i]
+        val n = t.copy(
+            storeName = t.storeName ?: store,
+            pickupAddr = t.pickupAddr ?: pickup,
+            dropAddr = t.dropAddr ?: drop,
+        )
+        if (n == t) return false
+        list[i] = n
+        save(ctx)
+        return true
+    }
 
     fun csvShareIntent(ctx: Context): Intent? {
         val list = all(ctx)
         if (list.isEmpty()) return null
         val f = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.KOREA)
-        val sb = StringBuilder("﻿시작,끝,금액(원),쿠팡거리(km),실제거리(km),차이(km),차이(%),원/km(쿠팡),원/km(실제)\n")
+        val sb = StringBuilder("﻿시작,끝,금액(원),쿠팡거리(km),실제거리(km),차이(km),차이(%),원/km(쿠팡),원/km(실제),가게,픽업 주소,배달 주소\n")
         for (t in list.sortedBy { it.startMs }) {
             val d = CoreBridge.diff(t.coupangKm, t.realKm)
             sb.append(listOf(
@@ -205,6 +236,7 @@ object TripRepo {
                 d?.first?.let { km(it) } ?: "", d?.second?.let { String.format(Locale.US, "%.0f", it) } ?: "",
                 CoreBridge.wonPerKm(t.fee, t.coupangKm)?.toString() ?: "",
                 CoreBridge.wonPerKm(t.fee, t.realKm)?.toString() ?: "",
+                csv(t.storeName), csv(t.pickupAddr), csv(t.dropAddr),
             ).joinToString(",")).append('\n')
         }
         val dir = File(ctx.cacheDir, "share").apply { mkdirs() }
@@ -221,6 +253,9 @@ object TripRepo {
         return Intent.createChooser(send, "배달 기록 보내기")
     }
 
+    private fun csv(s: String?): String =
+        if (s == null) "" else "\"" + s.replace("\"", "\"\"") + "\""
+
     fun km(v: Double): String = String.format(Locale.US, "%.1f", v)
     fun won(v: Int): String = String.format(Locale.KOREA, "%,d", v)
 }
@@ -234,4 +269,7 @@ data class OfferSnapshot(
     val rawFee: String?,
     val rawDist: String?,
     val timeMs: Long,
+    val storeName: String? = null,
+    val pickupAddr: String? = null,
+    val dropAddr: String? = null,
 )

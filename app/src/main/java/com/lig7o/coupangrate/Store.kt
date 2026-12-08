@@ -128,6 +128,26 @@ class Store(context: Context) {
             .apply()
     }
 
+    var afterRejectKeywords: String
+        get() = kw(K_AFTER_REJECT_KW, DEFAULT_AFTER_REJECT_KW)
+        set(v) = prefs.edit().putString(K_AFTER_REJECT_KW, v).apply()
+
+    var addrPickupKeywords: String
+        get() = kw(K_ADDR_PICKUP_KW, DEFAULT_ADDR_PICKUP_KW)
+        set(v) = prefs.edit().putString(K_ADDR_PICKUP_KW, v).apply()
+
+    var addrDropKeywords: String
+        get() = kw(K_ADDR_DROP_KW, DEFAULT_ADDR_DROP_KW)
+        set(v) = prefs.edit().putString(K_ADDR_DROP_KW, v).apply()
+
+    var pointKeywords: String
+        get() = kw(K_POINT_KW, DEFAULT_POINT_KW)
+        set(v) = prefs.edit().putString(K_POINT_KW, v).apply()
+
+    var pointSuffixes: String
+        get() = kw(K_POINT_SUFFIX, DEFAULT_POINT_SUFFIX)
+        set(v) = prefs.edit().putString(K_POINT_SUFFIX, v).apply()
+
     var afterAcceptKeywords: String
         get() = kw(K_AFTER_KW, DEFAULT_AFTER_KW)
         set(v) = prefs.edit().putString(K_AFTER_KW, v).apply()
@@ -249,7 +269,17 @@ class Store(context: Context) {
 
         const val K_TIMEOUT = "timeout_sec"
         const val K_AFTER_KW = "kw_after_accept"
-        const val DEFAULT_AFTER_KW = "가게로 이동, 픽업하러, 픽업 이동, 가게 도착, 매장 도착"
+        const val DEFAULT_AFTER_KW = "가게로 이동, 픽업하러, 픽업 이동, 가게 도착, 매장 도착, 픽업 완료, 픽업 예정, 길 안내, 길안내, 배달 시작, 조리 중, 조리중"
+        const val K_AFTER_REJECT_KW = "kw_after_reject"
+        const val DEFAULT_AFTER_REJECT_KW = "거절 사유, 거절 이유, 거절했, 거절되었, 거절 완료"
+        const val K_ADDR_PICKUP_KW = "kw_addr_pickup"
+        const val DEFAULT_ADDR_PICKUP_KW = "가게, 픽업, 매장, 상호"
+        const val K_ADDR_DROP_KW = "kw_addr_drop"
+        const val DEFAULT_ADDR_DROP_KW = "고객, 배달지, 도착지, 배달 주소, 전달"
+        const val K_POINT_KW = "kw_point"
+        const val DEFAULT_POINT_KW = "포인트"
+        const val K_POINT_SUFFIX = "kw_point_suffix"
+        const val DEFAULT_POINT_SUFFIX = "P"
         const val D_SCREEN = "diag_screen"
         const val D_OFFER = "diag_offer"
         const val D_CLICK = "diag_click"

@@ -32,6 +32,11 @@ object LearnLog {
     @Synchronized
     fun note(ctx: Context, text: String) = append(ctx, "[알림] $text")
 
+    /** 제목과 화면 글자 전부 (콜 앞뒤 화면 기록용). */
+    @Synchronized
+    fun block(ctx: Context, title: String, texts: List<String>) =
+        append(ctx, "[$title] 글자 ${texts.size}개\n" + texts.joinToString("\n") { "  · $it" })
+
     private fun append(ctx: Context, body: String) {
         val f = file(ctx)
         if (f.exists() && f.length() > MAX_BYTES) {
@@ -41,6 +46,8 @@ object LearnLog {
         }
         f.appendText("${fmt.format(Date())} $body\n")
     }
+
+    fun text(ctx: Context): String = runCatching { file(ctx).readText() }.getOrDefault("")
 
     fun size(ctx: Context): Long = file(ctx).let { if (it.exists()) it.length() else 0 }
 

@@ -104,4 +104,55 @@ class OfferTrackerTest {
         t.onScreen(listOf("가게로 이동"), 9_000)
         assertEquals(listOf(ACCEPT), results)
     }
+    private val waiting = listOf("콜 대기 중", "오늘 수익 45,000원", "수락률 75%", "배차 받기")
+    private fun withAfter() = OfferTracker(
+        afterAcceptKeywords = listOf("픽업", "가게 도착"),
+        afterRejectKeywords = listOf("거절 사유"),
+        afterWindowMs = 8_000,
+    ) { results.add(it) }
+
+    /** 실기기: 누른 글자가 비어 있었다. 콜 뒤 대기 화면으로 그대로 돌아가면 거절. */
+    @Test fun backToSameScreenWithoutClickIsReject() {
+        val t = withAfter()
+        t.onScreen(waiting, 0)
+        t.onScreen(offer, 1_000)
+        t.onClick("", 4_000)
+        t.onScreen(waiting, 4_300)
+        assertEquals(listOf(REJECT), results)
+        assertEquals("콜 전 화면으로 그대로 돌아감", t.lastReason)
+    }
+
+    @Test fun rejectReasonScreenIsReject() {
+        val t = withAfter()
+        t.onScreen(offer, 0)
+        t.onScreen(listOf("거절 사유를 골라 주세요", "너무 멀어요"), 3_000)
+        assertEquals(listOf(REJECT), results)
+    }
+
+    @Test fun newPickupScreenWithoutClickIsAccept() {
+        val t = withAfter()
+        t.onScreen(waiting, 0)
+        t.onScreen(offer, 1_000)
+        t.onScreen(listOf("교촌치킨 역삼점", "픽업 예정 12:40", "강남구 테헤란로 123"), 4_000)
+        assertEquals(listOf(ACCEPT), results)
+    }
+
+    /** 배달 중에 온 두 번째 콜을 거절하고 원래 배달 화면(픽업 글자 있음)으로 돌아가도 수락으로 세지 않는다. */
+    @Test fun rejectDuringDeliveryIsNotAccept() {
+        val t = withAfter()
+        val current = listOf("교촌치킨 역삼점", "픽업 예정 12:40", "강남구 테헤란로 123", "가게 도착")
+        t.onScreen(current, 0)
+        t.onScreen(offer, 1_000)
+        t.onScreen(current, 4_000)
+        assertEquals(listOf(REJECT), results)
+    }
+
+    @Test fun afterWindowWaitsForSlowNextScreen() {
+        val t = withAfter()
+        t.onScreen(offer, 0)
+        t.onScreen(listOf("잠시만 기다려 주세요"), 2_000)
+        t.onScreen(listOf("잠시만 기다려 주세요"), 5_000)
+        t.onScreen(listOf("가게 도착 버튼"), 7_000)
+        assertEquals(listOf(ACCEPT), results)
+    }
 }

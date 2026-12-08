@@ -23,6 +23,7 @@ class MainActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeListe
     private lateinit var stateText: TextView
     private lateinit var learnText: TextView
     private lateinit var learnBtn: android.widget.Button
+    private lateinit var pointText: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -39,6 +40,9 @@ class MainActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeListe
         col.addView(detailText)
         todayText = Ui.text(this, "", 20f, bold = true)
         col.addView(todayText)
+        pointText = Ui.text(this, "", 18f, color = Ui.BLUE)
+        pointText.setOnClickListener { showPoints() }
+        col.addView(pointText)
         col.addView(Ui.gap(this))
 
         col.addView(Ui.row(this,
@@ -118,7 +122,8 @@ class MainActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeListe
         learn.addView(Ui.text(this, "화면 배우기", 22f, bold = true))
         learn.addView(Ui.text(this,
             "켜 두고 쿠팡 앱으로 콜을 몇 번 받으면, 화면에 나온 글자와 누른 버튼 글자가 기록됩니다. " +
-                "[기록 보내기]로 보내 주시면 자동 세기를 더 정확하게 맞춥니다.", 17f))
+                "[기록 보내기]로 보내 주시면 자동 세기를 더 정확하게 맞춥니다. " +
+                    "(콜 앞뒤 화면과 판정 근거는 배우기를 꺼 둬도 기록돼요)", 17f))
         learnText = Ui.text(this, "", 17f, color = Ui.GRAY)
         learn.addView(learnText)
         learnBtn = Ui.button(this, "", Ui.BLUE) { store.learning = !store.learning }
@@ -126,8 +131,7 @@ class MainActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeListe
         learn.addView(Ui.gap(this, 8f))
         learn.addView(Ui.row(this,
             Ui.button(this, "기록 보내기", Ui.GREEN, 18f) {
-                val i = LearnLog.shareIntent(this)
-                if (i == null) toast("아직 기록이 없어요") else startActivity(i)
+                DiagLog.confirmAndShare(this)
             },
             Ui.button(this, "기록 지우기", Ui.GRAY, 18f) {
                 LearnLog.clear(this); toast("기록을 지웠어요"); refresh()
@@ -189,6 +193,13 @@ class MainActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeListe
         if (r.rejectsToDropPercent != null) lines += "거절 ${r.rejectsToDropPercent}건 → ${r.dropTarget}%로 내려감"
         lines += "한 번 수락하면 ${signed(r.ifAccept)}, 거절하면 ${signed(r.ifReject)}"
         detailText.text = lines.joinToString("\n")
+        val pt = PointRepo.latest(this)
+        pointText.text = if (pt == null) "포인트: 아직 못 읽음 (쿠팡 앱 오프 화면에서 읽어요)" else {
+            val ch = PointRepo.todayChange(this)
+            "최근 포인트 ${TripRepo.won(pt.value)}P (" +
+                java.text.SimpleDateFormat("M/d HH:mm", java.util.Locale.KOREA).format(java.util.Date(pt.timeMs)) + ")" +
+                (ch?.let { "\n오늘 변화 " + (if (it >= 0) "+" else "") + TripRepo.won(it) + "P" } ?: "")
+        }
         val (ta, tr) = store.todayCounts()
         val ev = store.events()
         todayText.text = "오늘: 수락 ${ta}건 · 거절 ${tr}건\n" +
@@ -272,8 +283,8 @@ class MainActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeListe
                 "⚠ 지금 절전 모드가 켜져 있어요. 초절전 모드에서는 자동 세기가 꺼질 수 있어요.", 17f, color = Ui.RED))
         }
         s.addView(Ui.gap(this, 8f))
-        s.addView(Ui.button(this, "진단 기록 보내기", Ui.GRAY, 18f) {
-            startActivity(DiagLog.shareIntent(this))
+        s.addView(Ui.button(this, "기록 보내기 (진단 + 화면 배우기)", Ui.GRAY, 18f) {
+            DiagLog.confirmAndShare(this)
         })
 
         // 실제 거리 재기 (위치 권한)
@@ -353,6 +364,21 @@ class MainActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeListe
     override fun onRequestPermissionsResult(code: Int, perms: Array<out String>, results: IntArray) {
         super.onRequestPermissionsResult(code, perms, results)
         refresh()
+    }
+
+    /** 포인트 기록 목록 (최근 것부터). */
+    private fun showPoints() {
+        val list = PointRepo.all(this).asReversed()
+        if (list.isEmpty()) { toast("아직 포인트 기록이 없어요"); return }
+        val f = java.text.SimpleDateFormat("M/d HH:mm", java.util.Locale.KOREA)
+        val lines = list.take(200).mapIndexed { i, p ->
+            val prev = list.getOrNull(i + 1)
+            val ch = prev?.let { p.value - it.value }?.takeIf { it != 0 }
+                ?.let { "  (" + (if (it > 0) "+" else "") + TripRepo.won(it) + ")" } ?: ""
+            f.format(java.util.Date(p.timeMs)) + "  " + TripRepo.won(p.value) + "P" + ch
+        }.toTypedArray()
+        AlertDialog.Builder(this).setTitle("포인트 기록").setItems(lines, null)
+            .setPositiveButton("닫기", null).show()
     }
 
     private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_SHORT).show()

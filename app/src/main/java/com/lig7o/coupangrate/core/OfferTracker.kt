@@ -21,9 +21,13 @@ class OfferTracker(
     private val rejectKeywords: List<String> = listOf("거절"),
     /** 콜이 사라진 직후 이 글자가 보이면 수락한 것으로 본다 (누름을 못 읽었을 때 대비). */
     private val afterAcceptKeywords: List<String> = emptyList(),
+    /** 콜이 사라진 직후 이 글자가 보이면 거절한 것으로 본다 (거절 사유 화면 등). */
+    private val afterRejectKeywords: List<String> = emptyList(),
     private val notButtonWords: List<String> = DEFAULT_NOT_BUTTON,
     private val goneGraceMs: Long = 2_000,
     private val timeoutMs: Long = 20_000,
+    /** 콜이 사라진 뒤 다음 화면 글자로 판정을 기다리는 시간. */
+    private val afterWindowMs: Long = goneGraceMs,
     private val onResult: (Result) -> Unit,
 ) {
     enum class Result { ACCEPT, REJECT, TIMEOUT, UNKNOWN }
@@ -34,6 +38,13 @@ class OfferTracker(
     private var shownAt = 0L
     private var goneAt: Long? = null
     private var lastEventTimeMs = Long.MIN_VALUE
+    /** 콜이 뜨기 직전 화면 (수락 뒤 화면과 비교용). */
+    private var beforeOffer: Set<String> = emptySet()
+    private var lastPlain: Set<String> = emptySet()
+
+    /** 마지막 판정의 근거 (기록용). */
+    var lastReason: String = ""
+        private set
 
     /** 콜 화면인지: 버튼 모양의 수락 글자 + 콜 글자. */
     fun isOfferScreen(texts: List<String>): Boolean =
@@ -45,12 +56,13 @@ class OfferTracker(
 
         if (isOfferScreen(texts)) {
             when (state) {
-                State.IDLE -> start(timeMs)
+                State.IDLE -> { beforeOffer = lastPlain; start(timeMs) }
                 State.ACTIVE -> {
                     val g = goneAt
                     if (g != null && timeMs - g >= goneGraceMs) {
                         // 앞 콜은 끝났고 새 콜이 왔다.
                         finishUnresolved(g)
+                        beforeOffer = lastPlain
                         start(timeMs)
                     } else {
                         goneAt = null // 잠깐 깜빡였던 것
@@ -59,25 +71,32 @@ class OfferTracker(
                 State.RESOLVED -> Unit // 누른 뒤 같은 화면이 잠시 남아 있는 것
             }
         } else {
+            val now = texts.map { it.trim() }.filter { it.isNotEmpty() }.toSet()
             when (state) {
                 State.IDLE -> Unit
                 State.RESOLVED -> state = State.IDLE
                 State.ACTIVE -> {
                     val g = goneAt
-                    if ((g == null || timeMs - g < goneGraceMs) &&
-                        texts.any { matches(it, afterAcceptKeywords) }
-                    ) {
-                        // 누름은 못 읽었지만 배달 시작 화면으로 넘어갔다 → 수락
-                        state = State.IDLE
-                        goneAt = null
-                        onResult(Result.ACCEPT)
-                    } else if (g == null) goneAt = timeMs
-                    else if (timeMs - g >= goneGraceMs) {
-                        finishUnresolved(g)
-                        state = State.IDLE
+                    val inWindow = g == null || timeMs - g < afterWindowMs
+                    // 콜 전 화면에 없던 글자만 본다 (배달 중에 다른 콜을 거절하고 원래 배달 화면으로
+                    // 돌아온 것을 수락으로 착각하지 않게).
+                    val newTexts = now.filter { it !in beforeOffer }
+                    val acceptHit = newTexts.firstOrNull { matches(it, afterAcceptKeywords) }
+                    val rejectHit = now.firstOrNull { matches(it, afterRejectKeywords) }
+                    when {
+                        inWindow && rejectHit != null -> resolve(Result.REJECT, "콜 뒤 화면에 거절 글자: $rejectHit")
+                        inWindow && acceptHit != null -> resolve(Result.ACCEPT, "콜 뒤 새 화면에 수락 글자: $acceptHit")
+                        inWindow && beforeOffer.size >= 3 && similarity(now, beforeOffer) >= SAME_SCREEN ->
+                            resolve(Result.REJECT, "콜 전 화면으로 그대로 돌아감")
+                        g == null -> goneAt = timeMs
+                        timeMs - g >= afterWindowMs -> {
+                            finishUnresolved(g)
+                            state = State.IDLE
+                        }
                     }
                 }
             }
+            lastPlain = now
         }
     }
 
@@ -99,7 +118,21 @@ class OfferTracker(
         }
         state = State.RESOLVED
         goneAt = null
+        lastReason = "누른 글자: $t"
         onResult(result)
+    }
+
+    private fun resolve(r: Result, reason: String) {
+        state = State.IDLE
+        goneAt = null
+        lastReason = reason
+        onResult(r)
+    }
+
+    private fun similarity(a: Set<String>, b: Set<String>): Double {
+        if (a.isEmpty() || b.isEmpty()) return 0.0
+        val inter = a.count { it in b }
+        return inter.toDouble() / (a.size + b.size - inter)
     }
 
     private fun start(timeMs: Long) {
@@ -110,7 +143,10 @@ class OfferTracker(
 
     private fun finishUnresolved(goneTime: Long) {
         goneAt = null
-        onResult(if (goneTime - shownAt >= timeoutMs) Result.TIMEOUT else Result.UNKNOWN)
+        val timeout = goneTime - shownAt >= timeoutMs
+        lastReason = if (timeout) "콜이 ${(goneTime - shownAt) / 1000}초 떠 있다 누름 없이 사라짐"
+            else "누름도 못 읽고 다음 화면으로도 판단 못 함"
+        onResult(if (timeout) Result.TIMEOUT else Result.UNKNOWN)
     }
 
     private fun isAcceptButton(text: String): Boolean {
@@ -126,6 +162,7 @@ class OfferTracker(
 
     companion object {
         const val MAX_BUTTON_LEN = 20
+        const val SAME_SCREEN = 0.8
         val DEFAULT_NOT_BUTTON = listOf("수락률", "수락율", "수락한", "수락된", "수락됨", "수락 완료", "수락완료", "%")
     }
 }

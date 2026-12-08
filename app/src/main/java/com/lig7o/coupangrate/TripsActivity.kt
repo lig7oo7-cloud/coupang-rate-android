@@ -90,6 +90,12 @@ class TripsActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeList
         val time = timeFmt.format(Date(t.startMs)) +
             (t.endMs?.let { " ~ " + hmFmt.format(Date(it)) } ?: "  🚗 진행 중")
         card.addView(Ui.text(this, time, 16f, color = Ui.GRAY))
+        val where = listOfNotNull(
+            t.storeName?.let { "🏪 $it" },
+            t.pickupAddr?.let { "픽업: $it" },
+            t.dropAddr?.let { "배달: $it" },
+        )
+        if (where.isNotEmpty()) card.addView(Ui.text(this, where.joinToString("\n"), 16f))
         card.addView(Ui.text(this,
             (t.fee?.let { TripRepo.won(it) + "원" } ?: "금액 ?") +
                 " · 쿠팡 ${t.coupangKm?.let { TripRepo.km(it) + "km" } ?: "?"}" +

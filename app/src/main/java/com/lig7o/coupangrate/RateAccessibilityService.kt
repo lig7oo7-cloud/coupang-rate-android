@@ -28,6 +28,14 @@ class RateAccessibilityService : AccessibilityService(),
     private lateinit var autoStart: AutoStart
     private lateinit var parser: com.lig7o.coupangrate.core.OfferParser
     private var lastOffer: OfferSnapshot? = null
+    private lateinit var addressParser: com.lig7o.coupangrate.core.AddressParser
+    private lateinit var pointParser: com.lig7o.coupangrate.core.PointParser
+    /** 콜 앞뒤 화면 기록용: 최근 화면 3개, 콜이 사라진 뒤 남은 기록 수. */
+    private val recentScreens = ArrayDeque<List<String>>()
+    private var offerWasVisible = false
+    private var afterScreensLeft = 0
+    private var lastAddrNote = ""
+    private var lastSwipeLogMs = 0L
     private var lastLearnedOffer = ""
     private val handler = Handler(Looper.getMainLooper())
     /** 화면 글자 모으기는 무거워서(노드마다 시스템 호출) 따로 도는 스레드에서 한다. 멈춤(ANR) 방지. */
@@ -92,10 +100,18 @@ class RateAccessibilityService : AccessibilityService(),
             acceptKeywords = Store.splitKeywords(store.acceptKeywords),
             rejectKeywords = Store.splitKeywords(store.rejectKeywords),
             afterAcceptKeywords = Store.splitKeywords(store.afterAcceptKeywords),
+            afterRejectKeywords = Store.splitKeywords(store.afterRejectKeywords),
+            afterWindowMs = 8_000,
             timeoutMs = store.timeoutSec * 1000L,
             onResult = { r -> handler.post { onResult(r) } },
         )
         parser = CoreBridge.parser(store)
+        addressParser = com.lig7o.coupangrate.core.AddressParser(
+            Store.splitKeywords(store.addrPickupKeywords), Store.splitKeywords(store.addrDropKeywords),
+        )
+        pointParser = com.lig7o.coupangrate.core.PointParser(
+            Store.splitKeywords(store.pointKeywords), Store.splitKeywords(store.pointSuffixes),
+        )
     }
 
     private fun matches(text: String, keywords: String) =
@@ -124,18 +140,32 @@ class RateAccessibilityService : AccessibilityService(),
             OfferTracker.Result.TIMEOUT -> "시간 초과 거절로 셈"
             OfferTracker.Result.UNKNOWN -> "결과 모름 (안 셈)"
         }, force = true)
-        if (store.learning) LearnLog.note(this, "자동 판정: " + when (r) {
+        // 판정과 그 근거는 배우기 모드가 아니어도 남긴다 (판정을 맞추는 데 꼭 필요).
+        LearnLog.note(this, "자동 판정: " + when (r) {
             OfferTracker.Result.ACCEPT -> "수락"
             OfferTracker.Result.REJECT -> "거절"
             OfferTracker.Result.TIMEOUT -> "시간 초과(거절로 셈)"
             OfferTracker.Result.UNKNOWN -> "결과 모름(안 셈)"
-        })
+        } + " · 근거: " + tracker.lastReason)
         if (store.paused) return
         if (r == OfferTracker.Result.UNKNOWN) {
             // 수락인지 거절인지 확실하지 않으면 세지 않는다. 틀리게 세는 것보다 낫다.
+            // 대신 5초 동안 [수락][거절] 버튼을 띄워 바로 누를 수 있게 한다.
+            val offer = lastOffer?.takeIf { SystemClock.elapsedRealtime() - it.timeMs < 3 * 60_000 }
             lastOffer = null
             overlay.setOffer(null)
-            if (store.autoCount) overlay.notice("콜 결과 못 읽음 · 안 셈", warn = true)
+            if (store.autoCount) {
+                overlay.notice("콜 결과 못 읽음 · 아래에서 골라 주세요", warn = true)
+                overlay.askResult { accept ->
+                    LearnLog.note(this, "직접 고름: " + if (accept) "수락" else "거절")
+                    if (accept) {
+                        TripRepo.start(this, offer, closePrevious = !store.bundleMode)
+                        LocationService.sync(this)
+                    }
+                    store.add(accept, auto = false)
+                    overlay.flash(accept)
+                }
+            }
             return
         }
         val accept = r == OfferTracker.Result.ACCEPT
@@ -176,24 +206,38 @@ class RateAccessibilityService : AccessibilityService(),
         if (pkg == packageName) return
         val target = isTarget(pkg)
         if (target) Health.lastEventMs = System.currentTimeMillis()
-        // 누른 버튼 글자는 한 번만 읽는다.
-        val clickText =
-            if (event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED && target) clickedText(event) else ""
+        // 누른 버튼 글자는 한 번만 읽는다 (글자가 없으면 설명·id·부모까지 본다).
+        val isClick = event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED ||
+            event.eventType == AccessibilityEvent.TYPE_VIEW_LONG_CLICKED
+        val clickInfo = if (isClick && target) clickEvidence(event) else null
+        val clickText = clickInfo?.first ?: ""
+        if (clickInfo != null) LearnLog.click(this, pkg, clickText.ifEmpty { "(글자 없음)" } +
+            checkedNote(event) + " · 근거: " + clickInfo.second)
         // 온/오프 감지는 멈춤 상태에서도 한다 (쿠팡에서 온 하면 자동 시작).
         if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) autoStart.onWindow(pkg)
-        if (event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED && target) {
-            if (store.paused && shouldLearn(pkg)) LearnLog.click(this, pkg, clickText.ifEmpty { "(글자 없음)" } + checkedNote(event))
-            autoStart.onTargetClick(clickText, event)
-        }
+        if (isClick && target) autoStart.onTargetClick(clickText, event)
         if (store.paused) return
         val learn = shouldLearn(pkg)
         if (!target && pkg.contains("coupang", ignoreCase = true)) diag(Store.D_OTHER_PKG, pkg)
         if (!target && !learn) return
 
         when (event.eventType) {
-            AccessibilityEvent.TYPE_VIEW_CLICKED -> {
+            AccessibilityEvent.TYPE_VIEW_SCROLLED, AccessibilityEvent.TYPE_VIEW_SELECTED -> {
+                // 밀어서 수락(스와이프)일 수 있다: 무엇을 밀었는지 기록하고, 설명·id 에 수락/거절이 있으면 누름처럼 본다.
+                // 콜이 떠 있을 때만 본다 (지도·목록 밀기는 자주 생겨서 늘 보면 무겁다).
+                if (!target || !offerWasVisible) return
+                val (t, why) = clickEvidence(event, withSubtree = false)
+                val nowMs = SystemClock.elapsedRealtime()
+                if (nowMs - lastSwipeLogMs > 1_000) {
+                    lastSwipeLogMs = nowMs
+                    LearnLog.note(this, "밀기/선택 이벤트: ${t.ifEmpty { "(글자 없음)" }} · 근거: $why")
+                }
+                if (t.isNotEmpty() && (matches(t, store.acceptKeywords) || matches(t, store.rejectKeywords)))
+                    tracker.onClick(t, nowMs)
+            }
+            AccessibilityEvent.TYPE_VIEW_CLICKED, AccessibilityEvent.TYPE_VIEW_LONG_CLICKED -> {
                 val text = if (target) clickText else clickedText(event)
-                if (learn) LearnLog.click(this, pkg, text.ifEmpty { "(글자 없음)" } + checkedNote(event))
+                if (learn && !target) LearnLog.click(this, pkg, text.ifEmpty { "(글자 없음)" } + checkedNote(event))
                 if (target) diag(Store.D_CLICK, text.ifEmpty { "(글자 없음)" }.take(60), force = true)
                 if (target && text.isNotEmpty()) {
                     // 누르기 직전 화면 상태를 먼저 반영한 뒤 클릭을 넘긴다.
@@ -269,12 +313,31 @@ class RateAccessibilityService : AccessibilityService(),
         }
         if (!isTarget(pkg)) return
         diag(Store.D_SCREEN, "글자 ${texts.size}개")
-        if (offerVisible(texts)) {
+        val isOffer = offerVisible(texts)
+        logCallContext(texts, isOffer)
+        val addr = addressParser.parse(texts)
+        if (isOffer) {
             diag(Store.D_OFFER, CoreBridge.offerLine(snap).ifEmpty { "금액 못 읽음" })
-            if (snap.fee != null || snap.distanceKm != null) lastOffer = snap
-            overlay.setOffer(lastOffer ?: snap)
+            val withAddr = snap.copy(storeName = addr.storeName, pickupAddr = addr.pickupAddress, dropAddr = addr.dropAddress)
+            if (snap.fee != null || snap.distanceKm != null) lastOffer = withAddr
+            overlay.setOffer(lastOffer ?: withAddr)
         } else {
             overlay.setOffer(null)
+            // 배달 중 화면: 가게 이름·주소를 진행 중 배달에 저장
+            if (addr.pickupAddress != null || addr.dropAddress != null || addr.storeName != null) {
+                TripRepo.fillAddress(this, addr.storeName, addr.pickupAddress, addr.dropAddress)
+            }
+            // 포인트: 콜·배달 중이 아닐 때 화면에서 읽는다 (오프 상태 화면 등)
+            if (TripRepo.openTrips(this).isEmpty()) {
+                pointParser.parse(texts)?.let { (v, raw) ->
+                    if (PointRepo.add(this, v, raw)) LearnLog.note(this, "포인트 읽음: ${v}P (글자: $raw)")
+                }
+            }
+        }
+        val addrNote = "가게=${addr.storeName ?: "-"} 픽업=${addr.pickupAddress ?: "-"} 배달=${addr.dropAddress ?: "-"}"
+        if ((addr.pickupAddress != null || addr.dropAddress != null) && addrNote != lastAddrNote) {
+            lastAddrNote = addrNote
+            LearnLog.note(this, "읽은 주소: $addrNote")
         }
         tracker.onScreen(texts, now)
     }
@@ -296,6 +359,70 @@ class RateAccessibilityService : AccessibilityService(),
         for (i in 0 until node.childCount) collect(node.getChild(i), out, depth + 1)
     }
 
+    /** 콜 화면 앞 3화면과 뒤 3화면의 글자 전부를 기록에 남긴다 (배우기 모드가 아니어도). */
+    private fun logCallContext(texts: List<String>, isOffer: Boolean) {
+        if (isOffer && !offerWasVisible) {
+            recentScreens.forEachIndexed { i, s -> LearnLog.block(this, "콜 앞 화면 ${recentScreens.size - i}", s) }
+            LearnLog.block(this, "콜 화면", texts)
+            recentScreens.clear()
+        } else if (!isOffer && offerWasVisible) {
+            afterScreensLeft = 3
+        }
+        if (!isOffer) {
+            if (afterScreensLeft > 0 && recentScreens.lastOrNull() != texts) {
+                LearnLog.block(this, "콜 뒤 화면 ${4 - afterScreensLeft}", texts)
+                afterScreensLeft--
+            }
+            if (recentScreens.lastOrNull() != texts) {
+                recentScreens.addLast(texts)
+                while (recentScreens.size > 3) recentScreens.removeFirst()
+            }
+        }
+        offerWasVisible = isOffer
+    }
+
+    /**
+     * 누른(밀은) 것의 글자와 판단 근거.
+     * 글자 → 설명 → 안쪽 글자 → id(accept/reject) → 부모 글자 순서로 찾는다.
+     */
+    private fun clickEvidence(event: AccessibilityEvent, withSubtree: Boolean = true): Pair<String, String> {
+        val ev = event.text.joinToString(" ") { it.toString() }.trim()
+        val evDesc = event.contentDescription?.toString()?.trim().orEmpty()
+        val src = runCatching { event.source }.getOrNull()
+        val srcText = src?.text?.toString()?.trim().orEmpty()
+        val srcDesc = src?.contentDescription?.toString()?.trim().orEmpty()
+        val srcId = src?.viewIdResourceName.orEmpty()
+        val inner = if (withSubtree && src != null) ArrayList<String>().also { collect(src, it, 34) }
+            .joinToString(" ").take(200) else ""
+        val parents = ArrayList<String>()
+        var parentIds = ""
+        var p = runCatching { src?.parent }.getOrNull()
+        for (k in 0 until 2) {
+            if (p == null) break
+            p.viewIdResourceName?.let { parentIds += "$it " }
+            p.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let { parents += it }
+            p.contentDescription?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let { parents += it }
+            p = runCatching { p?.parent }.getOrNull()
+        }
+        val fromId = idMeaning(srcId) ?: idMeaning(parentIds)
+        val text = listOf(ev, evDesc, srcText, srcDesc, inner, fromId.orEmpty(), parents.joinToString(" "))
+            .firstOrNull { it.isNotEmpty() }.orEmpty().take(200)
+        val why = "이벤트글자='$ev' 설명='$evDesc' 노드글자='$srcText' 노드설명='$srcDesc' id=$srcId " +
+            "안쪽='${inner.take(80)}' 부모id=${parentIds.trim()} 부모글자='${parents.joinToString("|").take(80)}' " +
+            "종류=${event.className} 이벤트=${AccessibilityEvent.eventTypeToString(event.eventType)}"
+        return text to why
+    }
+
+    /** 버튼 id 이름으로 수락/거절을 짐작한다 (예: btn_accept, rejectButton). */
+    private fun idMeaning(id: String): String? {
+        val s = id.lowercase()
+        return when {
+            listOf("reject", "decline", "refuse", "deny").any { s.contains(it) } -> "거절"
+            listOf("accept", "confirm_order", "take_order").any { s.contains(it) } -> "수락"
+            else -> null
+        }
+    }
+
     private fun clickedText(event: AccessibilityEvent): String {
         val fromEvent = event.text.joinToString(" ") { it.toString() }.trim()
         if (fromEvent.isNotEmpty()) return fromEvent
@@ -309,7 +436,8 @@ class RateAccessibilityService : AccessibilityService(),
         when (key) {
             Store.K_OFFER_KW, Store.K_ACCEPT_KW, Store.K_REJECT_KW, Store.K_PACKAGE,
             Store.K_FEE_KW, Store.K_TOTAL_KW, Store.K_PICKUP_KW, Store.K_DROP_KW,
-            Store.K_TIMEOUT, Store.K_AFTER_KW -> buildTracker()
+            Store.K_TIMEOUT, Store.K_AFTER_KW, Store.K_AFTER_REJECT_KW, Store.K_ADDR_PICKUP_KW,
+            Store.K_ADDR_DROP_KW, Store.K_POINT_KW, Store.K_POINT_SUFFIX -> buildTracker()
             TripRepo.K_VERSION -> overlay.refreshTrip()
             Store.K_OVERLAY, Store.K_PAUSED -> {
                 if (store.paused) {

@@ -61,17 +61,28 @@ object DiagLog {
             append("\n== 기록 ==\n")
         }
         val dir = File(ctx.cacheDir, "share").apply { mkdirs() }
-        val out = File(dir, "diag-" + SimpleDateFormat("yyyyMMdd-HHmm", Locale.KOREA).format(Date()) + ".txt")
-        dir.listFiles()?.forEach { if (it.name.startsWith("diag-")) it.delete() }
-        out.writeText(head + (runCatching { file(ctx).readText() }.getOrDefault("(없음)")))
+        val out = File(dir, "수락률기록-" + SimpleDateFormat("yyyyMMdd-HHmm", Locale.KOREA).format(Date()) + ".txt")
+        dir.listFiles()?.forEach { if (it.name.startsWith("수락률기록-") || it.name.startsWith("diag-")) it.delete() }
+        val learn = LearnLog.text(ctx).ifEmpty { "(없음)" }
+        out.writeText(head + (runCatching { file(ctx).readText() }.getOrDefault("(없음)")) +
+            "\n\n== 화면 배우기 기록 (콜 앞뒤 화면·판정 근거 포함) ==\n" + learn)
         val uri = FileProvider.getUriForFile(ctx, "com.lig7o.coupangrate.files", out)
         val send = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
             putExtra(Intent.EXTRA_STREAM, uri)
-            putExtra(Intent.EXTRA_SUBJECT, "수락률 앱 진단 기록")
+            putExtra(Intent.EXTRA_SUBJECT, "수락률 앱 기록")
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        return Intent.createChooser(send, "진단 기록 보내기")
+        return Intent.createChooser(send, "기록 보내기")
+    }
+
+    /** 개인정보 안내 한 줄을 보여 준 뒤 진단+화면 배우기 기록을 한 파일로 보낸다. */
+    fun confirmAndShare(act: android.app.Activity) {
+        android.app.AlertDialog.Builder(act)
+            .setMessage("기록에는 가게 이름·주소 같은 개인정보가 들어 있어요. 믿을 수 있는 곳(나에게 보내기 등)에만 보내 주세요.")
+            .setPositiveButton("보내기") { _, _ -> act.startActivity(shareIntent(act)) }
+            .setNegativeButton("취소", null)
+            .show()
     }
 }
 

@@ -30,6 +30,9 @@ class Overlay(private val ctx: Context, private val store: Store) {
     private lateinit var closeBtn: TextView
     private lateinit var tripRow: LinearLayout
     private lateinit var tripText: TextView
+    private lateinit var askRow: LinearLayout
+    private var onPick: ((Boolean) -> Unit)? = null
+    private val hideAsk = Runnable { askRow.visibility = View.GONE; onPick = null }
     private var offer: OfferSnapshot? = null
     private lateinit var params: WindowManager.LayoutParams
     private var flashing = false
@@ -89,6 +92,38 @@ class Overlay(private val ctx: Context, private val store: Store) {
             contentDescription = "배달 완료"
             setOnClickListener { finishTrip() }
         }
+        // 콜 결과를 못 읽었을 때 5초 동안 보이는 [수락][거절] 바로 누르기 줄
+        fun pill(text: String, color: Int, accept: Boolean) = TextView(ctx).apply {
+            this.text = text
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            val p = dp(7f).toInt()
+            setPadding(p * 2, p, p * 2, p)
+            background = GradientDrawable().apply { cornerRadius = dp(14f); setColor(color) }
+            setOnClickListener {
+                val cb = onPick
+                askHandler.removeCallbacks(hideAsk)
+                hideAsk.run()
+                cb?.invoke(accept)
+            }
+        }
+        askRow = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(6f).toInt(), 0, 0)
+            visibility = View.GONE
+            addView(TextView(ctx).apply {
+                text = "방금 콜은?"
+                setTextColor(Color.WHITE)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            })
+            val lp = { LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { marginStart = dp(10f).toInt() } }
+            addView(pill("수락", Color.rgb(30, 142, 62), true), lp())
+            addView(pill("거절", Color.rgb(200, 50, 40), false), lp())
+        }
         tripRow = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -104,6 +139,7 @@ class Overlay(private val ctx: Context, private val store: Store) {
             setPadding(pad + pad / 2, pad, pad + pad / 2, pad)
             addView(top)
             addView(tripRow)
+            addView(askRow)
         }
         params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -127,7 +163,19 @@ class Overlay(private val ctx: Context, private val store: Store) {
         }
     }
 
+    /** 판정 못 한 콜: 5초 동안 [수락][거절] 버튼을 띄운다. */
+    fun askResult(pick: (Boolean) -> Unit) {
+        if (root == null) return
+        onPick = pick
+        askRow.visibility = View.VISIBLE
+        askHandler.removeCallbacks(hideAsk)
+        askHandler.postDelayed(hideAsk, 5_000)
+    }
+
+    private val askHandler = Handler(Looper.getMainLooper())
+
     fun hide() {
+        if (root != null) { askHandler.removeCallbacks(hideAsk); onPick = null }
         root?.let { runCatching { wm.removeView(it) } }
         root = null
         handler.removeCallbacksAndMessages(null)
