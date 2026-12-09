@@ -228,7 +228,10 @@ class RateAccessibilityService : AccessibilityService(),
         lastCancelKey = key
         val context = if (SystemClock.elapsedRealtime() - recentCancelMs < 120_000) texts + recentCancelTexts else texts
         val reason = cd.reason(context)
-        val t = TripRepo.cancel(this, lastViewedCode, reason) ?: return
+        val t = TripRepo.cancel(this, lastViewedCode, reason, auto = true) ?: run {
+            LearnLog.note(this, "취소 글자 '$hit' 를 봤지만 픽업한 주문이거나 대상이 없어 자동 취소하지 않음")
+            return
+        }
         LocationService.sync(this)
         LearnLog.note(this, "취소 감지: '$hit' → ${t.storeName ?: "-"} ${t.orderNo ?: ""} · $reason")
         DiagLog.add(this, "주문 취소 감지 (${reason})")
@@ -405,7 +408,11 @@ class RateAccessibilityService : AccessibilityService(),
         val addr = addressParser.parse(texts)
         val orderNo = orderParser.parse(texts)
         val codes = com.lig7o.coupangrate.core.OrderNoParser.allCodes(texts)
-        if (codes.size == 1) lastViewedCode = codes.first()
+        if (codes.size == 1) {
+            lastViewedCode = codes.first()
+            // "고객님께 배달중" 화면 = 그 주문은 픽업을 마쳤다 → 그 뒤로는 자동 취소하지 않는다.
+            if (texts.any { it.contains("고객님께 배달중") }) TripRepo.markPickedUp(this, codes.first())
+        }
         if (isOffer) {
             diag(Store.D_OFFER, CoreBridge.offerLine(snap).ifEmpty { "금액 못 읽음" })
             val withAddr = snap.copy(storeName = addr.storeName, pickupAddr = addr.pickupAddress,

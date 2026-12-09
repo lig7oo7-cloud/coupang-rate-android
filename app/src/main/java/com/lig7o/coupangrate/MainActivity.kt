@@ -85,7 +85,31 @@ class MainActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeListe
         })
 
         base.addView(Ui.gap(this, 16f))
-        base.addView(Ui.text(this, "② 건수 직접 넣기", 19f, bold = true))
+        base.addView(Ui.text(this, "② 주 시작 맞추기 (수요일, 첫 콜 전에)", 19f, bold = true))
+        base.addView(Ui.text(this,
+            "주가 바뀌고 아직 한 건도 안 했을 때 쿠팡에 보이는 수락률은 지난주 수락률이에요. " +
+                "지난주 수락 건수와 지금 쿠팡 수락률을 넣으면 지난주 받은 콜을 계산해 넣어요.", 15f, color = Ui.GRAY))
+        base.addView(Ui.text(this, "지난주 수락 건수", 17f))
+        val wsA = Ui.number(this, store.lastWeekCounts.accepted.toString(), decimal = false)
+        base.addView(wsA)
+        base.addView(Ui.text(this, "지금 쿠팡에 보이는 수락률 (%)", 17f))
+        val wsR = Ui.number(this, "", decimal = true)
+        base.addView(wsR)
+        base.addView(Ui.button(this, "주 시작 맞추기", Ui.GREEN) {
+            val a = wsA.text.toString().trim().toIntOrNull()
+            val r = wsR.text.toString().trim().replace(',', '.').toDoubleOrNull()
+            if (a == null || a <= 0 || r == null || r <= 0 || r > 100) {
+                toast("지난주 수락 건수와 수락률(1~100)을 넣어 주세요")
+            } else {
+                store.setWeekStart(a, r)
+                val lw = store.lastWeekCounts
+                toast("지난주 ${lw.accepted}/${lw.offered}로 맞췄어요")
+                recreate()
+            }
+        })
+
+        base.addView(Ui.gap(this, 16f))
+        base.addView(Ui.text(this, "③ 건수 직접 넣기", 19f, bold = true))
         val lw = store.lastWeekCounts
         val tb = store.thisWeekBase
         fun numField(label: String, v: Int): android.widget.EditText {
@@ -184,6 +208,17 @@ class MainActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeListe
         super.onResume()
         // 앱을 열 때마다 보관 기간이 지난 주소·주문번호·기록을 정리한다.
         Cleanup.run(this)
+        // 주가 바뀐 뒤 처음 열면 한 번 안내 (앱이 자동으로 넘긴 지난주 숫자는 앱 깔기 전 몫이 빠져 틀릴 수 있다).
+        store.rolloverIfNeeded()
+        if (store.prefs.getBoolean(Store.K_WEEK_NOTICE, false)) {
+            store.prefs.edit().putBoolean(Store.K_WEEK_NOTICE, false).apply()
+            AlertDialog.Builder(this)
+                .setTitle("새 주가 시작됐어요")
+                .setMessage("쿠팡 수락률을 넣어 맞춰 주세요.\n\n아래 '② 주 시작 맞추기'에 지난주 수락 건수와 " +
+                    "지금 쿠팡에 보이는 수락률을 넣고 [주 시작 맞추기]를 누르면 돼요.")
+                .setPositiveButton("알겠어요", null)
+                .show()
+        }
         // 앱을 열면 자동으로 다시 시작한다.
         if (store.paused) store.paused = false
         store.prefs.registerOnSharedPreferenceChangeListener(this)

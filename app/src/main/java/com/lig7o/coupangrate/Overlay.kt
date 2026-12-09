@@ -94,7 +94,7 @@ class Overlay(private val ctx: Context, private val store: Store) {
             contentDescription = "배달 완료"
             setOnClickListener { finishTrip() }
         }
-        // [취소]: 수락한 뒤 취소된 주문을 직접 표시 (이유를 고르는 줄이 6초 동안 나온다)
+        // (예전 [취소] 단추: 픽업 뒤에도 눌려 잘못 취소돼서 v1.10에서 뺐다. 취소는 배달 기록에서 길게 누르기로만.)
         val cancelBtn = TextView(ctx).apply {
             text = "취소"
             setTextColor(Color.WHITE)
@@ -146,9 +146,6 @@ class Overlay(private val ctx: Context, private val store: Store) {
             addView(doneBtn, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT,
             ).apply { marginStart = dp(12f).toInt() })
-            addView(cancelBtn, LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT,
-            ).apply { marginStart = dp(8f).toInt() })
         }
         fun reasonPill(label: String, reason: String) = TextView(ctx).apply {
             text = label
@@ -190,7 +187,6 @@ class Overlay(private val ctx: Context, private val store: Store) {
             setPadding(pad + pad / 2, pad, pad + pad / 2, pad)
             addView(top)
             addView(tripRow)
-            addView(cancelRow)
             addView(askRow)
         }
         params = WindowManager.LayoutParams(

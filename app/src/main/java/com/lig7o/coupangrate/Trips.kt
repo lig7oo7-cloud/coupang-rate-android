@@ -35,6 +35,8 @@ data class Trip(
     val endReason: String? = null,
     /** 수락한 뒤 취소된 주문 (수락률에는 수락 그대로, 금액 합계에서는 뺀다). */
     val canceled: Boolean = false,
+    /** 픽업했는지 ("고객님께 배달중" 화면을 본 주문). 픽업한 주문은 자동 취소하지 않는다. */
+    val pickedUp: Boolean = false,
     val cancelReason: String? = null,
     val cancelMs: Long? = null,
 ) {
@@ -202,17 +204,31 @@ object TripRepo {
      * 취소된 주문을 돌려준다.
      */
     @Synchronized
-    fun cancel(ctx: Context, orderNo: String?, reason: String, now: Long = System.currentTimeMillis()): Trip? {
+    fun cancel(ctx: Context, orderNo: String?, reason: String, now: Long = System.currentTimeMillis(),
+               auto: Boolean = false): Trip? {
         val list = load(ctx)
         var i = if (orderNo != null) list.indexOfLast { it.orderNo == orderNo && !it.canceled } else -1
         if (i < 0) i = list.indexOfLast { it.open }
         if (i < 0) return null
+        // 자동 취소는 픽업 전 주문에만 (픽업하면 취소가 안 되는 것이 쿠팡 규칙).
+        if (auto && (list[i].pickedUp || !list[i].open)) return null
         var t = list[i]
         if (t.open) t = finish(ctx, t, now, "취소: $reason")
         t = t.copy(canceled = true, cancelReason = reason, cancelMs = now)
         list[i] = t
         save(ctx)
         return t
+    }
+
+    /** 이 주문번호의 진행 중 배달을 '픽업함'으로 표시한다. */
+    @Synchronized
+    fun markPickedUp(ctx: Context, orderNo: String): Boolean {
+        val list = load(ctx)
+        val i = list.indexOfLast { it.open && it.orderNo == orderNo && !it.pickedUp }
+        if (i < 0) return false
+        list[i] = list[i].copy(pickedUp = true)
+        save(ctx)
+        return true
     }
 
     /** 배달 기록 화면에서 취소 표시를 붙이거나 뗀다. */
@@ -280,6 +296,7 @@ object TripRepo {
         t.bundleKm?.let { put("bkm", it) }
         t.endReason?.let { put("why", it) }
         if (t.canceled) put("cxl", true)
+        if (t.pickedUp) put("picked", true)
         t.cancelReason?.let { put("cxlwhy", it) }
         t.cancelMs?.let { put("cxlms", it) }
     }
@@ -302,6 +319,7 @@ object TripRepo {
         bundleKm = if (o.has("bkm")) o.getDouble("bkm") else null,
         endReason = o.optString("why").ifEmpty { null },
         canceled = o.optBoolean("cxl", false),
+        pickedUp = o.optBoolean("picked", false),
         cancelReason = o.optString("cxlwhy").ifEmpty { null },
         cancelMs = if (o.has("cxlms")) o.getLong("cxlms") else null,
     )

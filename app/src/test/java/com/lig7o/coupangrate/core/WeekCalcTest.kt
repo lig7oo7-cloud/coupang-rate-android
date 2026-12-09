@@ -80,4 +80,25 @@ class WeekCalcTest {
         assertEquals(88.0, t.completionRate!!, 0.0)
         assertNull(CoupangStatsParser.parse(listOf("배달을 수락한 시점부터 완료시까지 위치정보를 공유합니다")))
     }
+
+    /**
+     * 주인이 실제로 확인한 숫자 (2026-12-09, 개인정보 아님):
+     * 그 전주 수락 189건·75%, 지난주 수락 252건, 화요일 쿠팡 수락률 82%,
+     * 수요일 0시 주가 바뀌고 아직 0건인데 쿠팡 수락률 89%.
+     * → 지난주 받은 콜 283건이면 두 숫자가 모두 맞는다 (직전 2주 합산 + 수요일 0시 넘김이 맞다는 확인).
+     */
+    @Test fun ownersRealNumbersConfirmTwoWeekWindow() {
+        val twoWeeksAgo = Counts(189, WeekCalc.rejectsFromRate(189, 75.0))   // 189/252
+        assertEquals(252, twoWeeksAgo.offered)
+        val lastWeek = Counts(252, WeekCalc.rejectsFromRate(252, 89.0))      // 252/283
+        assertEquals(283, lastWeek.offered)
+        // 화요일(그 주가 '이번주'였을 때): 441/535 = 82.4%
+        val tue = WeekCalc.result(twoWeeksAgo, lastWeek)
+        assertEquals(82.4, Math.round(tue.rate * 10) / 10.0, 0.0)
+        // 수요일 0시 넘김: 이번주 → 지난주, 이번주 0 → 252/283 = 89.0%
+        val (prev, reset) = WeekCalc.rollover(ms(2026, 12, 2, 0), ms(2026, 12, 9, 0), twoWeeksAgo, lastWeek)
+        assertTrue(reset)
+        val wed = WeekCalc.result(prev, Counts(0, 0))
+        assertEquals(89.0, Math.round(wed.rate * 10) / 10.0, 0.0)
+    }
 }

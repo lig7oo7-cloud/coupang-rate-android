@@ -142,6 +142,16 @@ class Store(context: Context) {
         get() { migrateWeeks(); return WeekCalc.Counts(prefs.getInt(K_PREV_A, 0), prefs.getInt(K_PREV_R, 0)) }
         set(v) { migrateWeeks(); prefs.edit().putInt(K_PREV_A, v.accepted).putInt(K_PREV_R, v.rejected).apply() }
 
+    /**
+     * 주 시작 맞추기: 이번주가 막 시작돼 아직 0건일 때 쿠팡에 보이는 수락률은 곧 지난주 수락률이다.
+     * 지난주 수락 건수와 그 수락률로 지난주 받은 콜을 계산해 넣고, 이번주 앞부분은 0으로 한다.
+     */
+    fun setWeekStart(lastWeekAccepted: Int, shownRate: Double) {
+        lastWeekCounts = WeekCalc.Counts(lastWeekAccepted, WeekCalc.rejectsFromRate(lastWeekAccepted, shownRate))
+        thisWeekBase = WeekCalc.Counts(0, 0)
+        prefs.edit().putBoolean(K_WEEK_NOTICE, false).apply()
+    }
+
     /** 이번주 중 이 앱이 세기 전 몫 (직접 넣거나 [쿠팡 숫자로 맞추기]로 정해짐). */
     var thisWeekBase: WeekCalc.Counts
         get() = WeekCalc.Counts(prefs.getInt(K_BASE_A, 0), prefs.getInt(K_BASE_R, 0))
@@ -159,6 +169,7 @@ class Store(context: Context) {
         val (prev, reset) = WeekCalc.rollover(stored, newStart, lastWeekCounts, thisWeek)
         val e = prefs.edit().putLong(K_WEEK_START, newStart)
         if (reset) e.putInt(K_PREV_A, prev.accepted).putInt(K_PREV_R, prev.rejected)
+            .putBoolean(K_WEEK_NOTICE, true)
             .putInt(K_BASE_A, 0).putInt(K_BASE_R, 0)
         e.apply()
         return reset
@@ -327,6 +338,7 @@ class Store(context: Context) {
         const val K_BASE_R = "this_week_base_rejected"
         const val K_WEEK_START = "week_start_ms"
         const val K_WEEK_DAY = "week_start_day"
+        const val K_WEEK_NOTICE = "week_notice_pending"
         const val K_PACKAGE = "target_package"
         const val K_OFFER_KW = "kw_offer"
         const val K_ACCEPT_KW = "kw_accept"
