@@ -41,6 +41,10 @@
             android:name=".TripsActivity"
             android:exported="false" />
 
+        <activity
+            android:name=".CalibrateActivity"
+            android:exported="false" />
+
         <service
             android:name=".LocationService"
             android:exported="false"

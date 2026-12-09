@@ -47,18 +47,47 @@ object Apps {
     }
 }
 
-class SettingsActivity : Activity() {
+class SettingsActivity : Activity(), android.content.SharedPreferences.OnSharedPreferenceChangeListener {
     private lateinit var store: Store
     private lateinit var pkgText: TextView
     private lateinit var appsText: TextView
+    private lateinit var stepsBox: android.widget.LinearLayout
+    private lateinit var setup: SetupSection
+    private lateinit var learnText: TextView
+    private lateinit var learnBtn: android.widget.Button
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         store = Store(this)
-        val col = Ui.page(this)
-        col.addView(Ui.text(this, "설정", 26f, bold = true))
+        val col = Ui.tabPage(this, Ui.Tab.SETTINGS)
+        col.addView(Ui.header(this, "설정"))
 
-        val pkgCard = Ui.card(this)
+        // 자동 세기 준비 (접근성·배터리·위치) — 예전 홈 화면에 있던 것
+        setup = SetupSection(this, store)
+        stepsBox = Ui.whiteCard(this)
+        col.addView(stepsBox)
+
+        // 화면 배우기
+        col.addView(Ui.gap(this, 14f))
+        val learn = Ui.whiteCard(this)
+        learn.addView(Ui.text(this, "화면 배우기", 21f, bold = true))
+        learn.addView(Ui.text(this,
+            "켜 두고 쿠팡 앱으로 콜을 몇 번 받으면, 화면에 나온 글자와 누른 버튼 글자가 기록됩니다. " +
+                "[기록 보내기]로 보내 주시면 자동 세기를 더 정확하게 맞춥니다. " +
+                "(콜 앞뒤 화면과 판정 근거는 배우기를 꺼 둬도 기록돼요)", 16f, color = Ui.SUB))
+        learnText = Ui.text(this, "", 16f, color = Ui.SUB)
+        learn.addView(learnText)
+        learnBtn = Ui.button(this, "", Ui.BLUE, 18f) { store.learning = !store.learning }
+        learn.addView(learnBtn)
+        learn.addView(Ui.gap(this, 8f))
+        learn.addView(Ui.row(this,
+            Ui.button(this, "기록 보내기", Ui.GREEN, 17f) { DiagLog.confirmAndShare(this) },
+            Ui.button(this, "기록 지우기", Ui.GRAY, 17f) { LearnLog.clear(this); toast("기록을 지웠어요"); refresh() },
+        ))
+        col.addView(learn)
+
+        col.addView(Ui.gap(this, 14f))
+        val pkgCard = Ui.whiteCard(this)
         pkgCard.addView(Ui.text(this, "읽을 쿠팡 앱", 21f, bold = true))
         pkgText = Ui.text(this, "", 17f)
         pkgCard.addView(pkgText)
@@ -66,9 +95,16 @@ class SettingsActivity : Activity() {
         col.addView(pkgCard)
         showPackage()
 
-        col.addView(Ui.gap(this, 20f))
-        val kw = Ui.card(this)
-        kw.addView(Ui.text(this, "화면 글자 맞추기", 21f, bold = true))
+        col.addView(Ui.gap(this, 14f))
+        val kwCard = Ui.whiteCard(this)
+        kwCard.addView(Ui.text(this, "화면 글자 맞추기 (고급)", 21f, bold = true))
+        val kw = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL; visibility = android.view.View.GONE
+        }
+        kwCard.addView(Ui.button(this, "펼치기 / 접기", Ui.GRAY, 17f) {
+            kw.visibility = if (kw.visibility == android.view.View.GONE) android.view.View.VISIBLE else android.view.View.GONE
+        })
+        kwCard.addView(kw)
         kw.addView(Ui.text(this, "여러 개는 쉼표(,)로 나눕니다. 보통은 고칠 필요 없어요.", 16f, color = Ui.GRAY))
         kw.addView(Ui.text(this, "콜이 왔을 때 화면에 보이는 글자", 17f))
         val offer = Ui.field(this, store.offerKeywords)
@@ -163,20 +199,45 @@ class SettingsActivity : Activity() {
                 ptS.setText(Store.DEFAULT_POINT_SUFFIX)
             },
         ))
-        col.addView(kw)
+        col.addView(kwCard)
 
-        col.addView(Ui.gap(this, 20f))
+        col.addView(Ui.gap(this, 14f))
         col.addView(retentionCard())
 
-        col.addView(Ui.gap(this, 20f))
+        col.addView(Ui.gap(this, 14f))
         col.addView(autoStartCard())
 
-        col.addView(Ui.gap(this, 20f))
+        col.addView(Ui.gap(this, 14f))
         col.addView(Ui.text(this,
             "이 앱은 쿠팡 앱 화면의 글자를 읽기만 합니다. 버튼을 대신 누르지 않고, 읽은 내용과 위치를 인터넷으로 보내지 않습니다. 위치는 배달 중에만 폰 안에 기록합니다.",
             15f, color = Ui.GRAY))
-        col.addView(Ui.gap(this, 14f))
-        col.addView(Ui.button(this, "돌아가기", Ui.GRAY, 19f) { finish() })
+    }
+
+    override fun onResume() {
+        super.onResume()
+        store.prefs.registerOnSharedPreferenceChangeListener(this)
+        refresh()
+    }
+
+    override fun onPause() {
+        store.prefs.unregisterOnSharedPreferenceChangeListener(this)
+        super.onPause()
+    }
+
+    override fun onSharedPreferenceChanged(p: android.content.SharedPreferences?, key: String?) {
+        if (key != TripRepo.K_VERSION) refresh()
+    }
+
+    override fun onRequestPermissionsResult(code: Int, perms: Array<out String>, results: IntArray) {
+        super.onRequestPermissionsResult(code, perms, results)
+        refresh()
+    }
+
+    private fun refresh() {
+        setup.build(stepsBox)
+        learnBtn.text = if (store.learning) "배우기 끄기" else "배우기 켜기"
+        val kb = LearnLog.size(this) / 1024
+        learnText.text = (if (store.learning) "● 지금 기록하는 중" else "○ 꺼져 있음") + " · 기록 ${kb}KB"
     }
 
     private fun showPackage() {
@@ -188,7 +249,7 @@ class SettingsActivity : Activity() {
     }
 
     /** 보관 기간: 화면 배우기·진단 기록 줄을 자동으로 지운다 (배달 기록은 안 지움). */
-    private fun retentionCard() = Ui.card(this, 0xFFFFF3E0.toInt()).apply {
+    private fun retentionCard() = Ui.whiteCard(this).apply {
         val ctx = this@SettingsActivity
         addView(Ui.text(ctx, "보관 기간 ${store.retentionDays}일", 21f, bold = true))
         addView(Ui.text(ctx,
@@ -216,7 +277,7 @@ class SettingsActivity : Activity() {
     }
 
     /** 쿠팡에서 온 하면 자동 시작 + 같이 켤 앱 */
-    private fun autoStartCard() = Ui.card(this, 0xFFE3F2FD.toInt()).apply {
+    private fun autoStartCard() = Ui.whiteCard(this).apply {
         addView(Ui.text(this@SettingsActivity, "쿠팡 켜면 자동 시작", 21f, bold = true))
         addView(Ui.text(this@SettingsActivity,
             "[앱 종료]로 멈춰 있어도, 쿠팡에서 온(운행 시작)을 하면 저절로 다시 세고 떠 있는 표시가 나와요. " +
