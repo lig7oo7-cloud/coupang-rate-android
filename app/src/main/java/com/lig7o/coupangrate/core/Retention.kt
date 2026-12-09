@@ -4,10 +4,10 @@ import java.util.Calendar
 import java.util.TimeZone
 
 /**
- * 보관 기간 규칙 (주인 결정 2026-12-08):
- * 배달 실수가 나면 쿠팡이 주소를 감추고 다음날 알려 주므로, 기록은 모두 남기되
- * 보관 기간(기본 3일, 1~7일)이 지나면 가게 이름·주소·주문번호 같은 개인정보만 지운다.
- * 금액·거리·시간 같은 숫자는 통계용으로 남긴다.
+ * 보관 기간 규칙:
+ * - 2026-12-09 주인 결정: 배달 기록은 저절로 지우지 않는다. 배달 기록 화면의
+ *   [3일 지난 기록 지우기] 버튼으로 메모·사진 없는 오래된 기록만 직접 지운다 (purgeIds).
+ * - 화면 배우기·진단 기록(filterLog)은 보관 기간(기본 3일, 1~7일)이 지나면 계속 저절로 지운다.
  */
 object Retention {
     const val DEFAULT_DAYS = 3
@@ -60,6 +60,21 @@ object Retention {
         val q = norm(query)
         if (q.isEmpty()) return true
         return fields.any { it != null && norm(it).contains(q) }
+    }
+
+    /** [3일 지난 기록 지우기]가 보는 배달 한 건. */
+    data class Item(val id: Long, val bundleId: Long?, val startMs: Long, val open: Boolean, val hasNote: Boolean)
+
+    /**
+     * 지울 기록 id (주인 결정 2026-12-09): 자동 삭제는 하지 않고, 버튼을 누를 때만
+     * days 일보다 오래된 끝난 기록 중 메모·사진이 없는 것을 통째로 지운다.
+     * 묶음은 한 덩어리로 본다: 한 건이라도 메모·사진이 있거나 진행 중이거나 기간 안이면 묶음 전체를 남긴다.
+     */
+    fun purgeIds(items: List<Item>, nowMs: Long, days: Int = DEFAULT_DAYS): Set<Long> {
+        val cut = nowMs - days.coerceAtLeast(1) * DAY_MS
+        return items.groupBy { it.bundleId ?: -it.id }.values
+            .filter { g -> g.all { !it.open && !it.hasNote && it.startMs < cut } }
+            .flatten().map { it.id }.toSet()
     }
 
     private fun norm(s: String) = s.replace(" ", "").lowercase()

@@ -56,4 +56,23 @@ class RetentionTest {
         assertFalse(Retention.matches("없는주소", "서울 관악구 가짜로7길 12", "4QWE5R"))
         assertTrue(Retention.matches("", null))
     }
+
+    @Test fun purgeOnlyOldFinishedWithoutNote() {
+        val now = ms(2026, 12, 12, 12)
+        val old = ms(2026, 12, 9, 11)      // 3일(72시간)보다 오래됨
+        val recent = ms(2026, 12, 9, 13)   // 아직 3일 안 됨
+        val items = listOf(
+            Retention.Item(1, null, old, open = false, hasNote = false),   // 지움
+            Retention.Item(2, null, old, open = false, hasNote = true),    // 메모·사진 있음 → 남김
+            Retention.Item(3, null, recent, open = false, hasNote = false), // 기간 안 → 남김
+            Retention.Item(4, null, old, open = true, hasNote = false),    // 진행 중 → 남김
+            // 묶음: 한 건이라도 메모·사진이 있으면 묶음 전체를 남긴다
+            Retention.Item(10, 10, old, open = false, hasNote = false),
+            Retention.Item(11, 10, old, open = false, hasNote = true),
+            // 묶음: 모두 없으면 묶음 전체를 지운다
+            Retention.Item(20, 20, old, open = false, hasNote = false),
+            Retention.Item(21, 20, old, open = false, hasNote = false),
+        )
+        assertEquals(setOf(1L, 20L, 21L), Retention.purgeIds(items, now, 3))
+    }
 }

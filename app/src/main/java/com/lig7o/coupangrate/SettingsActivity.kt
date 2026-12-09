@@ -187,13 +187,13 @@ class SettingsActivity : Activity() {
         pkgText.text = if (label != null) "✅ $label\n($p)" else "⚠ 이 폰에서 찾지 못한 앱\n($p)\n아래 버튼으로 골라 주세요."
     }
 
-    /** 보관 기간: 지난 배달의 가게·주소·주문번호와 기록 줄을 자동으로 지운다. */
+    /** 보관 기간: 화면 배우기·진단 기록 줄을 자동으로 지운다 (배달 기록은 안 지움). */
     private fun retentionCard() = Ui.card(this, 0xFFFFF3E0.toInt()).apply {
         val ctx = this@SettingsActivity
         addView(Ui.text(ctx, "보관 기간 ${store.retentionDays}일", 21f, bold = true))
         addView(Ui.text(ctx,
-            "배달 기록의 가게 이름·주소·주문번호와 화면 배우기·진단 기록은 이 기간이 지나면 저절로 지워요. " +
-                "금액·거리·시간은 통계로 남겨요. (1~7일)", 16f, color = Ui.GRAY))
+            "화면 배우기·진단 기록은 이 기간이 지나면 저절로 지워요. (1~7일)\n" +
+                "배달 기록은 저절로 지우지 않아요. 배달 기록 화면의 [3일 지난 기록 지우기]로 직접 지우세요.", 16f, color = Ui.GRAY))
         val days = Ui.number(ctx, store.retentionDays.toString(), decimal = false)
         addView(days)
         addView(Ui.row(ctx,
@@ -204,10 +204,10 @@ class SettingsActivity : Activity() {
             },
             Ui.button(ctx, "지금 지우기", Ui.RED, 18f) {
                 AlertDialog.Builder(ctx)
-                    .setMessage("${store.retentionDays}일 지난 가게 이름·주소·주문번호와 기록을 지금 지울까요?")
+                    .setMessage("${store.retentionDays}일 지난 화면 배우기·진단 기록을 지금 지울까요? (배달 기록은 안 지워요)")
                     .setPositiveButton("지우기") { _, _ ->
                         val r = Cleanup.run(ctx)
-                        toast("배달 ${r.trips}건 주소·주문번호, 기록 ${(r.learnBytes + r.diagBytes) / 1024}KB 지웠어요")
+                        toast("기록 ${(r.learnBytes + r.diagBytes) / 1024}KB 지웠어요")
                     }
                     .setNegativeButton("취소", null)
                     .show()

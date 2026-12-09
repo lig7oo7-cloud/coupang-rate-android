@@ -206,7 +206,7 @@ class MainActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeListe
 
     override fun onResume() {
         super.onResume()
-        // 앱을 열 때마다 보관 기간이 지난 주소·주문번호·기록을 정리한다.
+        // 앱을 열 때마다 보관 기간이 지난 화면 배우기·진단 기록을 정리한다 (배달 기록은 안 지움).
         Cleanup.run(this)
         // 주가 바뀐 뒤 처음 열면 한 번 안내 (앱이 자동으로 넘긴 지난주 숫자는 앱 깔기 전 몫이 빠져 틀릴 수 있다).
         store.rolloverIfNeeded()

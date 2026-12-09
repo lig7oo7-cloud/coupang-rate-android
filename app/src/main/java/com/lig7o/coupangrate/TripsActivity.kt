@@ -2,8 +2,21 @@ package com.lig7o.coupangrate
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.ClipData
+import android.content.Intent
 import android.content.SharedPreferences
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.media.ExifInterface
+import android.net.Uri
 import android.os.Bundle
+import android.provider.MediaStore
+import android.view.Gravity
+import android.widget.HorizontalScrollView
+import android.widget.ImageView
+import androidx.core.content.FileProvider
+import java.io.File
 import android.text.InputType
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -23,9 +36,30 @@ class TripsActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeList
     private val timeFmt = SimpleDateFormat("M/d HH:mm", Locale.KOREA)
     private val hmFmt = SimpleDateFormat("HH:mm", Locale.KOREA)
 
+    /** 카메라·갤러리에서 돌아올 때 어느 배달에 붙일지 (앱이 잠깐 꺼져도 남게 저장). */
+    private var pendingTripId: Long = 0L
+    private var pendingCameraName: String? = null
+    private val thumbCache = HashMap<String, Bitmap?>()
+
+    companion object {
+        private const val REQ_CAMERA = 31
+        private const val REQ_GALLERY = 32
+        private const val PURGE_DAYS = 3
+    }
+
+    override fun onSaveInstanceState(out: Bundle) {
+        super.onSaveInstanceState(out)
+        out.putLong("pendingTripId", pendingTripId)
+        out.putString("pendingCameraName", pendingCameraName)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         store = Store(this)
+        savedInstanceState?.let {
+            pendingTripId = it.getLong("pendingTripId", 0L)
+            pendingCameraName = it.getString("pendingCameraName")
+        }
         val col = Ui.page(this)
         col.addView(Ui.text(this, "배달 기록", 26f, bold = true))
         totalBox = Ui.text(this, "", 19f)
@@ -40,9 +74,12 @@ class TripsActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeList
             },
             Ui.button(this, "돌아가기", Ui.GRAY, 18f) { finish() },
         ))
+        col.addView(Ui.gap(this, 8f))
+        col.addView(Ui.button(this, "🗑 ${PURGE_DAYS}일 지난 기록 지우기 (메모·사진 없는 것만)", Ui.RED, 17f) { purgeDialog() })
         col.addView(Ui.text(this,
             "빨간 차이 = 실제로 더 많이 달림. 한 건을 누르면 고치거나 지울 수 있고, 길게 누르면 취소로 표시해요." +
-                " 가게·주소·주문번호는 ${store.retentionDays}일 보관 뒤 저절로 지워져요.", 15f, color = Ui.GRAY))
+                " 📝 메모·📷 사진은 각 배달 아래 버튼으로 넣어요. 기록은 저절로 지워지지 않아요." +
+                " 메모·사진이 있는 기록은 위 버튼으로도 지워지지 않아요.", 15f, color = Ui.GRAY))
         // 주소·주문번호·가게 이름으로 찾기
         search = Ui.field(this, "").apply {
             hint = "🔍 주소 · 주문번호 · 가게 이름으로 찾기"
@@ -100,7 +137,7 @@ class TripsActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeList
         }
         val q = search.text.toString().trim()
         val shown = all.filter {
-            com.lig7o.coupangrate.core.Retention.matches(q, it.pickupAddr, it.dropAddr, it.orderNo, it.storeName)
+            com.lig7o.coupangrate.core.Retention.matches(q, it.pickupAddr, it.dropAddr, it.orderNo, it.storeName, it.memo)
         }
         if (shown.isEmpty()) {
             listBox.addView(Ui.text(this, "\n'$q' 로 찾은 배달이 없어요.", 18f, color = Ui.GRAY))
@@ -167,14 +204,11 @@ class TripsActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeList
         t.storeName?.let { card.addView(Ui.text(this, "🏪 $it", 20f, bold = true)) }
         t.pickupAddr?.let { card.addView(Ui.text(this, "픽업: $it", 19f)) }
         t.dropAddr?.let { card.addView(Ui.text(this, "배달: $it", 21f, bold = true)) }
-        if (t.orderNo == null && t.storeName == null && t.pickupAddr == null && t.dropAddr == null &&
-            com.lig7o.coupangrate.core.Retention.expired(t.startMs, System.currentTimeMillis(), store.retentionDays)) {
-            card.addView(Ui.text(this, "(보관 기간이 지나 주소·주문번호는 지웠어요)", 15f, color = Ui.GRAY))
-        }
         if (t.bundleId != null) {
             // 묶음의 한 건: 금액만 따로, 거리는 위 묶음 합계로 본다.
             card.addView(Ui.text(this, (t.fee?.let { TripRepo.won(it) + "원" } ?: "금액 ?") +
                 " · 📦 묶음 ${t.bundleSize ?: "?"}건 중 하나 (거리는 위 묶음 합계)", 18f, bold = true))
+            addNoteViews(card, t)
             card.setOnClickListener { edit(t) }
             card.setOnLongClickListener { cancelDialog(t); true }
             return card
@@ -195,9 +229,220 @@ class TripsActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeList
         val wr = CoreBridge.wonPerKm(t.fee, t.realKm)
         card.addView(Ui.text(this,
             "원/km: 쿠팡 기준 ${wc?.let { TripRepo.won(it) } ?: "-"} · 실제 기준 ${wr?.let { TripRepo.won(it) } ?: "-"}", 17f))
+        addNoteViews(card, t)
         card.setOnClickListener { edit(t) }
         card.setOnLongClickListener { cancelDialog(t); true }
         return card
+    }
+
+    // ───────── 메모·사진 ─────────
+
+    /** 카드 아래: 메모 글, 사진 작은 그림들, [📝 메모] [📷 사진] 버튼. */
+    private fun addNoteViews(card: LinearLayout, t: Trip) {
+        t.memo?.let { card.addView(Ui.text(this, "📝 $it", 19f, bold = true, color = 0xFF6A1B9A.toInt())) }
+        if (t.photos.isNotEmpty()) {
+            val strip = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            val size = Ui.dp(this, 96f)
+            for (name in t.photos) {
+                val f = TripRepo.photoFile(this, t.id, name)
+                val iv = ImageView(this).apply {
+                    scaleType = ImageView.ScaleType.CENTER_CROP
+                    setBackgroundColor(0xFFDDDDDD.toInt())
+                    thumb(f)?.let { setImageBitmap(it) }
+                    setOnClickListener { viewPhoto(f) }
+                    setOnLongClickListener { photoDialog(t, name); true }
+                }
+                strip.addView(iv, LinearLayout.LayoutParams(size, size).apply { marginEnd = Ui.dp(this@TripsActivity, 8f) })
+            }
+            card.addView(HorizontalScrollView(this).apply { addView(strip) })
+            card.addView(Ui.text(this, "사진 ${t.photos.size}장 · 누르면 크게, 길게 누르면 보내기·지우기", 14f, color = Ui.GRAY))
+        }
+        card.addView(Ui.gap(this, 6f))
+        card.addView(Ui.row(this,
+            Ui.button(this, if (t.memo == null) "📝 메모" else "📝 메모 고치기", 0xFF6A1B9A.toInt(), 17f) { memoDialog(t) },
+            Ui.button(this, "📷 사진 넣기", Ui.BLUE, 17f) { photoSourceDialog(t) },
+        ))
+    }
+
+    private fun memoDialog(t: Trip) {
+        val input = EditText(this).apply {
+            setText(t.memo ?: "")
+            textSize = 20f
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            minLines = 3
+            gravity = Gravity.TOP
+            hint = "예: 순서 바꿔 먼저 감. 쿠팡에 사진 못 올림. 문 앞 두고 옴"
+        }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            val p = Ui.dp(this@TripsActivity, 20f)
+            setPadding(p, p / 2, p, 0)
+            addView(input)
+        }
+        val b = AlertDialog.Builder(this)
+            .setTitle("메모 · " + (t.dropAddr ?: t.storeName ?: hmFmt.format(Date(t.startMs))))
+            .setView(box)
+            .setPositiveButton("저장") { _, _ ->
+                TripRepo.setMemo(this, t.id, input.text.toString())
+                toast(if (input.text.isBlank()) "메모를 지웠어요" else "메모 저장했어요")
+            }
+            .setNegativeButton("닫기", null)
+        if (t.memo != null) b.setNeutralButton("메모 지우기") { _, _ ->
+            AlertDialog.Builder(this).setMessage("메모를 지울까요?")
+                .setPositiveButton("지우기") { _, _ -> TripRepo.setMemo(this, t.id, null); toast("메모를 지웠어요") }
+                .setNegativeButton("취소", null).show()
+        }
+        b.show()
+    }
+
+    private fun photoSourceDialog(t: Trip) {
+        AlertDialog.Builder(this)
+            .setTitle("사진 넣기 · " + (t.dropAddr ?: t.storeName ?: hmFmt.format(Date(t.startMs))))
+            .setItems(arrayOf("📷 지금 카메라로 찍기", "🖼 갤러리에서 고르기 (여러 장 가능)")) { _, i ->
+                if (i == 0) takePhoto(t) else pickPhotos(t)
+            }
+            .setNegativeButton("닫기", null).show()
+    }
+
+    private fun takePhoto(t: Trip) {
+        val f = TripRepo.newPhotoFile(this, t.id)
+        val uri = FileProvider.getUriForFile(this, "com.lig7o.coupangrate.files", f)
+        pendingTripId = t.id
+        pendingCameraName = f.name
+        val i = Intent(MediaStore.ACTION_IMAGE_CAPTURE).apply {
+            putExtra(MediaStore.EXTRA_OUTPUT, uri)
+            clipData = ClipData.newRawUri("photo", uri)
+            addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        runCatching { startActivityForResult(i, REQ_CAMERA) }.onFailure {
+            toast("카메라 앱을 열지 못했어요. 갤러리에서 골라 주세요")
+        }
+    }
+
+    private fun pickPhotos(t: Trip) {
+        pendingTripId = t.id
+        val i = Intent(Intent.ACTION_GET_CONTENT).apply {
+            type = "image/*"
+            addCategory(Intent.CATEGORY_OPENABLE)
+            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+        }
+        runCatching { startActivityForResult(Intent.createChooser(i, "사진 고르기"), REQ_GALLERY) }.onFailure {
+            toast("갤러리를 열지 못했어요")
+        }
+    }
+
+    @Deprecated("Activity 기본 방식")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        val id = pendingTripId
+        if (id == 0L) return
+        when (requestCode) {
+            REQ_CAMERA -> {
+                val name = pendingCameraName ?: return
+                val f = TripRepo.photoFile(this, id, name)
+                if (resultCode == RESULT_OK && f.exists() && f.length() > 0) {
+                    TripRepo.addPhoto(this, id, name); toast("사진 넣었어요")
+                } else f.delete()
+            }
+            REQ_GALLERY -> {
+                if (resultCode != RESULT_OK || data == null) return
+                val uris = mutableListOf<Uri>()
+                data.clipData?.let { c -> for (k in 0 until c.itemCount) uris += c.getItemAt(k).uri }
+                if (uris.isEmpty()) data.data?.let { uris += it }
+                var n = 0
+                uris.forEachIndexed { k, u ->
+                    // 갤러리 원본을 앱 안으로 복사한다 (갤러리에서 지워도 기록 사진은 남게).
+                    val f = TripRepo.newPhotoFile(this, id, System.currentTimeMillis() + k)
+                    val ok = runCatching {
+                        contentResolver.openInputStream(u)!!.use { inp -> f.outputStream().use { inp.copyTo(it) } }
+                        f.length() > 0
+                    }.getOrDefault(false)
+                    if (ok && TripRepo.addPhoto(this, id, f.name)) n++ else f.delete()
+                }
+                toast(if (n > 0) "사진 ${n}장 넣었어요" else "사진을 넣지 못했어요")
+            }
+        }
+        pendingTripId = 0L
+        pendingCameraName = null
+    }
+
+    private fun uriOf(f: File) = FileProvider.getUriForFile(this, "com.lig7o.coupangrate.files", f)
+
+    private fun viewPhoto(f: File) {
+        val i = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uriOf(f), "image/jpeg")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        runCatching { startActivity(i) }.onFailure { toast("사진 보는 앱을 열지 못했어요") }
+    }
+
+    private fun photoDialog(t: Trip, name: String) {
+        val f = TripRepo.photoFile(this, t.id, name)
+        AlertDialog.Builder(this)
+            .setTitle("사진")
+            .setItems(arrayOf("🔍 크게 보기", "📤 보내기 (카톡·쿠팡 문의 등)", "🗑 이 사진 지우기")) { _, i ->
+                when (i) {
+                    0 -> viewPhoto(f)
+                    1 -> {
+                        val send = Intent(Intent.ACTION_SEND).apply {
+                            type = "image/jpeg"
+                            putExtra(Intent.EXTRA_STREAM, uriOf(f))
+                            t.memo?.let { putExtra(Intent.EXTRA_TEXT, it) }
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        startActivity(Intent.createChooser(send, "사진 보내기"))
+                    }
+                    else -> AlertDialog.Builder(this).setMessage("이 사진을 지울까요?")
+                        .setPositiveButton("지우기") { _, _ ->
+                            TripRepo.removePhoto(this, t.id, name); thumbCache.remove(f.path); toast("사진을 지웠어요")
+                        }
+                        .setNegativeButton("취소", null).show()
+                }
+            }
+            .setNegativeButton("닫기", null).show()
+    }
+
+    /** 작은 그림 (작게 읽고, 사진 방향 정보대로 돌린다). */
+    private fun thumb(f: File): Bitmap? = thumbCache.getOrPut(f.path) {
+        runCatching {
+            val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(f.path, o)
+            var sample = 1
+            while (o.outWidth / (sample * 2) >= 200 && o.outHeight / (sample * 2) >= 200) sample *= 2
+            val bm = BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply { inSampleSize = sample })
+                ?: return@runCatching null
+            val deg = when (ExifInterface(f.path).getAttributeInt(ExifInterface.TAG_ORIENTATION, 1)) {
+                ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+                ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+                ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+                else -> 0f
+            }
+            if (deg == 0f) bm else Bitmap.createBitmap(bm, 0, 0, bm.width, bm.height, Matrix().apply { postRotate(deg) }, true)
+        }.getOrNull()
+    }
+
+    /** [3일 지난 기록 지우기]: 메모·사진 없는 오래된 기록을 통째로 지운다. */
+    private fun purgeDialog() {
+        val n = TripRepo.countPurgeable(this, PURGE_DAYS)
+        val kept = TripRepo.all(this).count { it.hasNote }
+        if (n == 0) {
+            toast("지울 기록이 없어요 (${PURGE_DAYS}일 지난, 메모·사진 없는 기록)")
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("${PURGE_DAYS}일 지난 기록 ${n}건 지우기")
+            .setMessage("${PURGE_DAYS}일(72시간)보다 오래된 배달 기록 중 메모·사진이 없는 ${n}건을 통째로 지워요. " +
+                "금액·거리 통계도 같이 사라져요.\n\n메모·사진이 있는 기록 ${kept}건은 남아요.\n\n" +
+                "통계를 남기려면 먼저 [CSV 보내기]로 저장해 두세요.")
+            .setPositiveButton("지우기") { _, _ ->
+                val d = TripRepo.purgeOld(this, PURGE_DAYS)
+                toast("기록 ${d}건 지웠어요")
+            }
+            .setNeutralButton("CSV 먼저 보내기") { _, _ ->
+                TripRepo.csvShareIntent(this)?.let { startActivity(it) }
+            }
+            .setNegativeButton("취소", null)
+            .show()
     }
 
     private fun dayLabel(ms: Long): String {
@@ -254,7 +499,7 @@ class TripsActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeList
             }
             .setNeutralButton("지우기") { _, _ ->
                 AlertDialog.Builder(this)
-                    .setMessage("이 기록을 지울까요?")
+                    .setMessage(if (t.hasNote) "이 기록을 지울까요?\n메모·사진도 같이 지워져요." else "이 기록을 지울까요?")
                     .setPositiveButton("지우기") { _, _ ->
                         TripRepo.delete(this, t.id); LocationService.sync(this); toast("지웠어요")
                     }

@@ -39,8 +39,14 @@ data class Trip(
     val pickedUp: Boolean = false,
     val cancelReason: String? = null,
     val cancelMs: Long? = null,
+    /** 직접 적은 메모 (예: 순서 바꿔 먼저 간 집, 사진을 쿠팡에 못 올림). */
+    val memo: String? = null,
+    /** 이 배달에 붙인 사진 파일 이름들 (filesDir/photos/<id>/ 아래). */
+    val photos: List<String> = emptyList(),
 ) {
     val open get() = endMs == null
+    /** 메모나 사진이 있으면 [3일 지난 기록 지우기]에서 지우지 않는다. */
+    val hasNote get() = !memo.isNullOrBlank() || photos.isNotEmpty()
 }
 
 /** GPS 점 하나. */
@@ -170,20 +176,66 @@ object TripRepo {
         return list[i]
     }
 
-    /** 보관 기간이 지난 (끝난) 배달의 가게 이름·주소·주문번호를 지운다. 지운 건수. */
+    /**
+     * [3일 지난 기록 지우기] 버튼: days 일보다 오래된 끝난 기록 중 메모·사진이 없는 것을 통째로 지운다.
+     * 묶음은 한 건이라도 메모·사진이 있으면 묶음 전체를 남긴다. 지운 건수.
+     */
     @Synchronized
-    fun scrubOld(ctx: Context, days: Int, now: Long = System.currentTimeMillis()): Int {
+    fun purgeOld(ctx: Context, days: Int = 3, now: Long = System.currentTimeMillis()): Int {
         val list = load(ctx)
-        var n = 0
-        for (i in list.indices) {
-            val t = list[i]
-            if (t.open || !com.lig7o.coupangrate.core.Retention.expired(t.startMs, now, days)) continue
-            if (t.storeName == null && t.pickupAddr == null && t.dropAddr == null && t.orderNo == null) continue
-            list[i] = t.copy(storeName = null, pickupAddr = null, dropAddr = null, orderNo = null)
-            n++
-        }
-        if (n > 0) save(ctx)
-        return n
+        val ids = com.lig7o.coupangrate.core.Retention.purgeIds(list.map {
+            com.lig7o.coupangrate.core.Retention.Item(it.id, it.bundleId, it.startMs, it.open, it.hasNote)
+        }, now, days)
+        if (ids.isEmpty()) return 0
+        list.removeAll { it.id in ids }
+        ids.forEach { pointCache.remove(it); pointFile(ctx, it).delete(); photoDir(ctx, it).deleteRecursively() }
+        save(ctx)
+        return ids.size
+    }
+
+    /** 지울 수 있는 건수만 센다 (확인 창에 보여 주려고). */
+    @Synchronized
+    fun countPurgeable(ctx: Context, days: Int = 3, now: Long = System.currentTimeMillis()): Int =
+        com.lig7o.coupangrate.core.Retention.purgeIds(load(ctx).map {
+            com.lig7o.coupangrate.core.Retention.Item(it.id, it.bundleId, it.startMs, it.open, it.hasNote)
+        }, now, days).size
+
+    fun photoDir(ctx: Context, id: Long) = File(File(ctx.filesDir, "photos"), id.toString())
+    fun photoFile(ctx: Context, id: Long, name: String) = File(photoDir(ctx, id), name)
+
+    /** 새 사진 파일 자리 (아직 기록에는 안 붙음). */
+    fun newPhotoFile(ctx: Context, id: Long, now: Long = System.currentTimeMillis()): File =
+        File(photoDir(ctx, id).apply { mkdirs() }, "$now.jpg")
+
+    @Synchronized
+    fun setMemo(ctx: Context, id: Long, memo: String?) {
+        val list = load(ctx)
+        val i = list.indexOfFirst { it.id == id }
+        if (i < 0) return
+        list[i] = list[i].copy(memo = memo?.trim()?.ifEmpty { null })
+        save(ctx)
+    }
+
+    /** 사진 파일을 기록에 붙인다 (파일은 이미 photoDir 에 있어야 함). */
+    @Synchronized
+    fun addPhoto(ctx: Context, id: Long, name: String): Boolean {
+        val list = load(ctx)
+        val i = list.indexOfFirst { it.id == id }
+        if (i < 0 || !photoFile(ctx, id, name).exists()) return false
+        if (name in list[i].photos) return true
+        list[i] = list[i].copy(photos = list[i].photos + name)
+        save(ctx)
+        return true
+    }
+
+    @Synchronized
+    fun removePhoto(ctx: Context, id: Long, name: String) {
+        val list = load(ctx)
+        val i = list.indexOfFirst { it.id == id }
+        if (i < 0) return
+        photoFile(ctx, id, name).delete()
+        list[i] = list[i].copy(photos = list[i].photos - name)
+        save(ctx)
     }
 
     /** 가게 이름이 같은 진행 중 배달을 마감한다 (없으면 가장 오래된 것). */
@@ -267,7 +319,7 @@ object TripRepo {
     fun delete(ctx: Context, id: Long) {
         val list = load(ctx)
         if (list.removeAll { it.id == id }) {
-            pointCache.remove(id); pointFile(ctx, id).delete(); save(ctx)
+            pointCache.remove(id); pointFile(ctx, id).delete(); photoDir(ctx, id).deleteRecursively(); save(ctx)
         }
     }
 
@@ -299,6 +351,8 @@ object TripRepo {
         if (t.pickedUp) put("picked", true)
         t.cancelReason?.let { put("cxlwhy", it) }
         t.cancelMs?.let { put("cxlms", it) }
+        t.memo?.let { put("memo", it) }
+        if (t.photos.isNotEmpty()) put("photos", JSONArray(t.photos))
     }
 
     private fun fromJson(o: JSONObject) = Trip(
@@ -322,6 +376,8 @@ object TripRepo {
         pickedUp = o.optBoolean("picked", false),
         cancelReason = o.optString("cxlwhy").ifEmpty { null },
         cancelMs = if (o.has("cxlms")) o.getLong("cxlms") else null,
+        memo = o.optString("memo").ifEmpty { null },
+        photos = o.optJSONArray("photos")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList(),
     )
 
     /**
@@ -393,7 +449,7 @@ object TripRepo {
         val list = all(ctx)
         if (list.isEmpty()) return null
         val f = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.KOREA)
-        val sb = StringBuilder("﻿시작,끝,금액(원),쿠팡거리(km),실제거리(km),차이(km),차이(%),원/km(쿠팡),원/km(실제),가게,픽업 주소,배달 주소,주문번호,묶음\n")
+        val sb = StringBuilder("﻿시작,끝,금액(원),쿠팡거리(km),실제거리(km),차이(km),차이(%),원/km(쿠팡),원/km(실제),가게,픽업 주소,배달 주소,주문번호,묶음,메모,사진(장)\n")
         for (t in list.sortedBy { it.startMs }) {
             val d = CoreBridge.diff(t.coupangKm, t.realKm)
             sb.append(listOf(
@@ -404,6 +460,7 @@ object TripRepo {
                 CoreBridge.wonPerKm(t.fee, t.realKm)?.toString() ?: "",
                 csv(t.storeName), csv(t.pickupAddr), csv(t.dropAddr), csv(t.orderNo),
                 t.bundleId?.let { csv("묶음 ${t.bundleSize}건 합계 ${t.bundleFee ?: ""}원 ${t.bundleKm?.let { k -> km(k) } ?: ""}km") } ?: "",
+                csv(t.memo), t.photos.size.toString(),
             ).joinToString(",")).append('\n')
         }
         val dir = File(ctx.cacheDir, "share").apply { mkdirs() }
