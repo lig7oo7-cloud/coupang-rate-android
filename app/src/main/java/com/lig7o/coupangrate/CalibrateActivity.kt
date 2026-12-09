@@ -24,8 +24,8 @@ class CalibrateActivity : Activity() {
         store = Store(this)
         val col = Ui.tabPage(this, Ui.Tab.CALIB)
         col.addView(Ui.header(this, "수락률 맞추기"))
-        val base = Ui.whiteCard(this)
-                base.addView(Ui.text(this,
+        var base = Ui.card(this)
+        base.addView(Ui.text(this,
             "쿠팡은 직전 2주를 합쳐서 본다고 알려져 있어요 (공식 문서는 아니고 보도·블로그 기준). " +
                 "그래서 (지난주 수락 + 이번주 수락) ÷ (지난주 받은 콜 + 이번주 받은 콜)로 계산해요. " +
                 "주가 바뀌면 이번주가 저절로 지난주로 넘어가요.", 16f, color = Ui.GRAY))
@@ -34,7 +34,7 @@ class CalibrateActivity : Activity() {
         base.addView(Ui.text(this, "쿠팡 앱에 보이는 지금 수락률 (%)", 18f))
         val nowRate = Ui.number(this, Store.pct(store.result().rate), decimal = true)
         base.addView(nowRate)
-        base.addView(Ui.button(this, "이 숫자로 맞추기", Ui.GREEN) {
+        base.addView(Ui.button(this, "쿠팡 숫자로 맞추기", Ui.GREEN) {
             val r = nowRate.text.toString().trim().replace(',', '.').toDoubleOrNull()
             if (r == null || r <= 0 || r > 100) {
                 toast("수락률은 1~100 사이로 넣어 주세요")
@@ -44,7 +44,9 @@ class CalibrateActivity : Activity() {
             }
         })
 
-        base.addView(Ui.gap(this, 16f))
+        col.addView(base)
+        col.addView(Ui.gap(this))
+        base = Ui.card(this)
         base.addView(Ui.text(this, "② 주 시작 맞추기 (수요일, 첫 콜 전에)", 19f, bold = true))
         base.addView(Ui.text(this,
             "주가 바뀌고 아직 한 건도 안 했을 때 쿠팡에 보이는 수락률은 지난주 수락률이에요. " +
@@ -68,7 +70,9 @@ class CalibrateActivity : Activity() {
             }
         })
 
-        base.addView(Ui.gap(this, 16f))
+        col.addView(base)
+        col.addView(Ui.gap(this))
+        base = Ui.card(this)
         base.addView(Ui.text(this, "③ 건수 직접 넣기", 19f, bold = true))
         val lw = store.lastWeekCounts
         val tb = store.thisWeekBase
@@ -108,6 +112,7 @@ class CalibrateActivity : Activity() {
                 .setNegativeButton("취소", null).show()
         })
         base.addView(CheckBox(this).apply {
+            minimumHeight = Ui.size(context, R.dimen.touch_target)
             text = "묶음 콜(주문 여러 건)을 주문 수만큼 세기 (끄면 콜 1번 = 1건)"
             textSize = 16f
             isChecked = store.bundleCountsEach

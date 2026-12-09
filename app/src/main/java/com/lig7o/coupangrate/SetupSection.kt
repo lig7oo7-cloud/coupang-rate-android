@@ -22,10 +22,8 @@ class SetupSection(private val act: Activity, private val store: Store) {
                 "⚠ 접근성은 켜져 있는데 세기가 멈췄어요." + "\n" +
                     "[바로 가기]를 누르고 '수락률 자동계산' 스위치를 한 번 껐다가 다시 켜 주세요.", 19f, color = Ui.RED))
             s.addView(Ui.button(act, "바로 가기", Ui.BLUE) { Health.openAccessibility(act, detail = true) })
-            addDiagnosis(s)
         } else if (on) {
             s.addView(Ui.text(act, "✅ 접근성 켜져 있고 세기 서비스 작동 중", 19f, color = Ui.GREEN))
-            addDiagnosis(s)
         } else {
             s.addView(Ui.text(act,
                 "⚠ 접근성이 꺼졌어요. (초절전 모드를 켜면 폰이 꺼 버리기도 해요)", 19f, color = Ui.RED))
@@ -48,18 +46,6 @@ class SetupSection(private val act: Activity, private val store: Store) {
             }
         }
         s.addView(Ui.gap(act, 8f))
-        s.addView(CheckBox(act).apply {
-            text = "쿠팡 화면 위에 수락률 띄우기"
-            textSize = 19f
-            isChecked = store.overlayOn
-            setOnCheckedChangeListener { _, c -> store.overlayOn = c }
-        })
-        s.addView(CheckBox(act).apply {
-            text = "수락·거절 자동으로 세기"
-            textSize = 19f
-            isChecked = store.autoCount
-            setOnCheckedChangeListener { _, c -> store.autoCount = c }
-        })
         s.addView(Ui.text(act,
             "떠 있는 표시: 끌어서 옮기고, 한 번 누르면 작게/크게, ↶ 누르면 마지막 1건 되돌리기.", 16f, color = Ui.GRAY))
 
@@ -115,6 +101,7 @@ class SetupSection(private val act: Activity, private val store: Store) {
         }
         LocationService.lastError?.let { s.addView(Ui.text(act, "⚠ $it", 17f, color = Ui.RED)) }
         s.addView(CheckBox(act).apply {
+            minimumHeight = Ui.size(context, R.dimen.touch_target)
             text = "다음 콜을 수락해도 앞 배달을 끝내지 않기 (추천: 배달 완료 화면으로 하나씩 끝남)"
             textSize = 17f
             isChecked = store.bundleMode
@@ -123,7 +110,7 @@ class SetupSection(private val act: Activity, private val store: Store) {
     }
 
     /** 자동 세기가 어느 단계에서 막히는지 한눈에 보여 준다. */
-    private fun addDiagnosis(s: LinearLayout) {
+    fun addDiagnosis(s: LinearLayout) {
         s.addView(Ui.text(act, "자동 세기 점검 (쿠팡 콜 한 번 받은 뒤 보세요)", 19f, bold = true))
         val running = Health.connected()
         val lines = listOf(
@@ -135,7 +122,7 @@ class SetupSection(private val act: Activity, private val store: Store) {
             mark(Store.D_CLICK) + " 4. 누른 버튼 글자: " + (store.diag(Store.D_CLICK) ?: "아직 없음"),
             mark(Store.D_RESULT) + " 5. 판정: " + (store.diag(Store.D_RESULT) ?: "아직 없음"),
         )
-        s.addView(Ui.text(act, lines.joinToString("\n"), 16f))
+        lines.forEach { s.addView(Ui.text(act, it, 15f)) }
         val other = store.diag(Store.D_OTHER_PKG)
         if (store.diag(Store.D_SCREEN) == null && other != null) {
             val pkg = other.substringAfterLast(' ')

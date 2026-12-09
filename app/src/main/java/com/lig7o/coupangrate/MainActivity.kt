@@ -3,30 +3,36 @@ package com.lig7o.coupangrate
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.SharedPreferences
+import android.os.Bundle
 import android.graphics.Canvas
 import android.graphics.Paint
-import android.graphics.RectF
-import android.os.Bundle
 import android.view.Gravity
 import android.view.View
-import android.view.ViewGroup
+import android.widget.ImageButton
+import android.widget.Switch
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 
-/** 홈 탭: 스크롤 없이 한 화면에 수락률·오늘 숫자·수락/거절 버튼. */
 class MainActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeListener {
     private lateinit var store: Store
-    private lateinit var statePill: TextView
     private lateinit var rateText: TextView
-    private lateinit var rateBar: RateBar
-    private lateinit var weeksText: TextView
-    private lateinit var detailText: TextView
-    private lateinit var statA: TextView
-    private lateinit var statR: TextView
-    private lateinit var statC: TextView
-    private lateinit var earnText: TextView
-    private lateinit var earnSub: TextView
+    private lateinit var weekText: TextView
+    private lateinit var acceptHint: TextView
+    private lateinit var rejectHint: TextView
+    private lateinit var progress: RateProgress
+    private lateinit var distanceText: TextView
+    private lateinit var acceptedText: TextView
+    private lateinit var rejectedText: TextView
+    private lateinit var cancelledText: TextView
+    private lateinit var extraText: TextView
+    private lateinit var diagnosis: LinearLayout
+    private lateinit var setup: SetupSection
+    private lateinit var overlaySwitch: Switch
+    private lateinit var autoSwitch: Switch
+    private var updatingSwitches = false
+    private lateinit var todayText: TextView
+    private lateinit var stateText: TextView
     private lateinit var pointText: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -34,63 +40,109 @@ class MainActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeListe
         store = Store(this)
         store.migrateKeywords()
         Apps.guessTargetOnce(this, store)
-        val col = Ui.tabPage(this, Ui.Tab.HOME)
+        setup = SetupSection(this, store)
+        buildHome(Ui.tabPage(this, Ui.Tab.HOME))
+    }
 
-        statePill = Ui.pill(this, "", Ui.GREEN, 0xFFE8F5E9.toInt())
-        statePill.setOnClickListener { Ui.go(this, Ui.Tab.SETTINGS) }
-        val exit = Ui.pill(this, "⏻ 종료", Ui.SUB, 0xFFE5E7EB.toInt())
-        exit.setOnClickListener {
-            AlertDialog.Builder(this).setMessage("세기를 멈추고 떠 있는 표시를 숨길까요?\n센 기록은 그대로 남아요.")
-                .setPositiveButton("종료") { _, _ -> exitApp() }.setNegativeButton("취소", null).show()
+    private fun buildHome(col: LinearLayout) {
+        val header = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = Ui.size(context, R.dimen.touch_target)
         }
-        col.addView(Ui.header(this, "쿠팡 수락률", statePill, exit))
+        val title = Ui.text(this, "쿠팡 배달 수락률", 22f, bold = true).apply {
+            androidx.core.view.ViewCompat.setAccessibilityHeading(this, true)
+        }
+        header.addView(title, LinearLayout.LayoutParams(0, -2, 1f))
+        stateText = chip(Ui.GRAY, R.color.neutral)
+        header.addView(stateText)
+        header.addView(ImageButton(this).apply {
+            val target = Ui.size(context, R.dimen.touch_target)
+            layoutParams = LinearLayout.LayoutParams(target, target)
+            setImageResource(R.drawable.nav_settings)
+            imageTintList = android.content.res.ColorStateList.valueOf(Ui.color(context, Ui.GRAY))
+            setBackgroundResource(android.R.drawable.list_selector_background)
+            contentDescription = "설정"
+            setOnClickListener { Ui.navigate(this@MainActivity, Ui.Tab.SETTINGS) }
+        })
+        col.addView(header)
+        col.addView(Ui.gap(this, 8f))
 
-        // ① 수락률 카드 (남는 높이를 이 카드가 차지)
-        val rc = Ui.whiteCard(this).apply { gravity = Gravity.CENTER_VERTICAL }
-        rc.addView(Ui.text(this, "2주 합산 수락률", 15f, color = Ui.SUB).apply { setPadding(0, 0, 0, 0) })
-        rateText = Ui.text(this, "", 60f, bold = true, color = Ui.GREEN).apply { setPadding(0, 0, 0, 0) }
-        rc.addView(rateText)
-        rateBar = RateBar(this)
-        rc.addView(rateBar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 10f)))
-        weeksText = Ui.text(this, "", 14f, color = Ui.SUB)
-        rc.addView(weeksText)
-        detailText = Ui.text(this, "", 17f, color = Ui.INK)
-        rc.addView(detailText)
-        col.addView(rc, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        val rateCard = Ui.card(this)
+        rateText = Ui.text(this, "", bold = true).apply { Ui.type(this, R.dimen.type_rate) }
+        rateCard.addView(rateText)
+        progress = RateProgress()
+        rateCard.addView(progress, LinearLayout.LayoutParams(-1, Ui.size(this, R.dimen.progress_height)))
+        weekText = Ui.text(this, "", 14f, color = Ui.GRAY)
+        rateCard.addView(weekText)
+        acceptHint = chip(Ui.GREEN, R.color.positive_soft)
+        rejectHint = chip(Ui.RED, R.color.negative_soft)
+        rateCard.addView(Ui.row(this, acceptHint, rejectHint))
+        col.addView(rateCard)
+        col.addView(Ui.gap(this))
 
-        // ② 오늘 숫자 3칸
-        col.addView(Ui.gap(this, 10f))
-        val a = Ui.stat(this, "오늘 수락", "0", Ui.GREEN)
-        val r = Ui.stat(this, "오늘 거절", "0", Ui.RED)
-        val c = Ui.stat(this, "이번주 취소", "0", Ui.ORANGE)
-        statA = a.getChildAt(1) as TextView; statR = r.getChildAt(1) as TextView; statC = c.getChildAt(1) as TextView
-        c.setOnClickListener { Ui.go(this, Ui.Tab.TRIPS) }
-        col.addView(Ui.row(this, a, r, c))
+        val switches = Ui.card(this, compact = true)
+        overlaySwitch = toggle("쿠팡 화면에 수락률 띄우기") { store.overlayOn = it }
+        autoSwitch = toggle("수락·거절 자동으로 세기") { store.autoCount = it }
+        switches.addView(overlaySwitch)
+        switches.addView(autoSwitch)
+        col.addView(switches)
+        col.addView(Ui.gap(this, 8f))
 
-        // ③ 오늘 배달 (누르면 배달 기록)
-        col.addView(Ui.gap(this, 10f))
-        val ec = Ui.whiteCard(this)
-        ec.addView(Ui.text(this, "오늘 배달  ›", 14f, color = Ui.SUB).apply { setPadding(0, 0, 0, 0) })
-        earnText = Ui.text(this, "", 26f, bold = true, color = Ui.INK).apply { setPadding(0, Ui.dp(this@MainActivity, 2f), 0, 0) }
-        ec.addView(earnText)
-        earnSub = Ui.text(this, "", 14f, color = Ui.SUB).apply { setPadding(0, 0, 0, 0) }
-        ec.addView(earnSub)
-        pointText = Ui.text(this, "", 14f, color = Ui.BLUE).apply { setPadding(0, Ui.dp(this@MainActivity, 4f), 0, 0) }
-        pointText.setOnClickListener { showPoints() }
-        ec.addView(pointText)
-        ec.setOnClickListener { Ui.go(this, Ui.Tab.TRIPS) }
-        col.addView(ec)
+        col.addView(Ui.text(this, "오늘 배달 요약", 19f, bold = true).apply { androidx.core.view.ViewCompat.setAccessibilityHeading(this, true) })
+        val summary = Ui.card(this, compact = true)
+        todayText = Ui.text(this, "", 24f, bold = true)
+        distanceText = Ui.text(this, "", 15f, color = Ui.GRAY)
+        summary.addView(todayText)
+        summary.addView(distanceText)
+        summary.setOnClickListener { Ui.navigate(this, Ui.Tab.TRIPS) }
+        col.addView(summary)
+        col.addView(Ui.gap(this, 8f))
 
-        // ④ 직접 세기 버튼
-        col.addView(Ui.gap(this, 10f))
+        fun stat(label: String, color: Int): Pair<LinearLayout, TextView> {
+            val card = Ui.card(this, compact = true)
+            card.addView(Ui.text(this, label, 14f, color = Ui.GRAY))
+            val value = Ui.text(this, "", 22f, bold = true, color = color)
+            card.addView(value)
+            return card to value
+        }
+        val (accepted, a) = stat("오늘 수락", Ui.GREEN)
+        val (rejected, r) = stat("오늘 거절", Ui.RED)
+        val (cancelled, c) = stat("이번주 취소", Ui.BLUE)
+        acceptedText = a
+        rejectedText = r
+        cancelledText = c
+        cancelled.setOnClickListener { Ui.navigate(this, Ui.Tab.TRIPS) }
+        col.addView(Ui.row(this, accepted, rejected, cancelled))
+        col.addView(Ui.gap(this))
+
         col.addView(Ui.row(this,
-            Ui.button(this, "수락 +1", Ui.GREEN, 20f) { store.add(true, auto = false) },
-            Ui.button(this, "거절 +1", Ui.RED, 20f) { store.add(false, auto = false) },
-            Ui.button(this, "↶ 되돌리기", Ui.GRAY, 18f) {
+            Ui.button(this, "수락 +1", Ui.GREEN) { store.add(true, auto = false) },
+            Ui.button(this, "거절 +1", Ui.RED) { store.add(false, auto = false) },
+            Ui.button(this, "↶ 되돌리기", Ui.GRAY) {
                 val e = store.undo()
-                toast(if (e == null) "지울 것이 없어요" else "${if (e.accept) "수락" else "거절"} 1건을 지웠어요")
+                toast(if (e == null) "지울 게 없어요" else "${if (e.accept) "수락" else "거절"} 1건을 지웠어요")
             },
         ))
+        col.addView(Ui.gap(this))
+        diagnosis = Ui.card(this)
+        col.addView(diagnosis)
+        col.addView(Ui.gap(this))
+
+        val details = Ui.card(this)
+        extraText = Ui.text(this, "", 15f, color = Ui.GRAY)
+        details.addView(extraText)
+        pointText = Ui.button(this, "포인트 기록", Ui.GRAY) { showPoints() }
+        details.addView(pointText)
+        col.addView(details)
+        col.addView(Ui.gap(this))
+        col.addView(Ui.button(this, "앱 종료", Ui.RED) {
+            AlertDialog.Builder(this).setMessage("세기를 멈추고 떠 있는 표시를 숨길까요?\n센 기록은 그대로 남아요.")
+                .setPositiveButton("종료") { _, _ -> exitApp() }.setNegativeButton("취소", null).show()
+        })
+        col.addView(Ui.text(this,
+            "종료하면 세기를 멈추고 떠 있는 표시를 숨깁니다. 센 기록은 그대로 남아요. " +
+                "앱 아이콘을 다시 누르거나 쿠팡에서 온(운행 시작)을 하면 저절로 다시 셉니다.", 16f, color = Ui.GRAY))
+        col.addView(Ui.gap(this, 30f))
     }
 
     /** 접근성 설정은 그대로 두고, 세기만 멈추고 표시를 숨긴 뒤 화면을 닫는다. */
@@ -104,7 +156,7 @@ class MainActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeListe
 
     override fun onResume() {
         super.onResume()
-        // 앱을 열 때마다 보관 기간이 지난 화면 배우기·진단 기록을 정리한다 (배달 기록은 안 지움).
+        // 앱을 열 때마다 만료된 학습·진단 기록을 정리한다.
         Cleanup.run(this)
         // 주가 바뀐 뒤 처음 열면 한 번 안내 (앱이 자동으로 넘긴 지난주 숫자는 앱 깔기 전 몫이 빠져 틀릴 수 있다).
         store.rolloverIfNeeded()
@@ -112,9 +164,9 @@ class MainActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeListe
             store.prefs.edit().putBoolean(Store.K_WEEK_NOTICE, false).apply()
             AlertDialog.Builder(this)
                 .setTitle("새 주가 시작됐어요")
-                .setMessage("쿠팡 수락률을 넣어 맞춰 주세요.\n\n[수락률 맞추기] 탭의 '② 주 시작 맞추기'에 지난주 수락 건수와 " +
+                .setMessage("쿠팡 수락률을 넣어 맞춰 주세요.\n\n'수락률 맞추기' 탭의 '② 주 시작 맞추기'에 지난주 수락 건수와 " +
                     "지금 쿠팡에 보이는 수락률을 넣고 [주 시작 맞추기]를 누르면 돼요.")
-                .setPositiveButton("맞추러 가기") { _, _ -> Ui.go(this, Ui.Tab.CALIB) }
+                .setPositiveButton("맞추러 가기") { _, _ -> Ui.navigate(this, Ui.Tab.CALIB) }
                 .setNegativeButton("나중에", null)
                 .show()
         }
@@ -123,7 +175,7 @@ class MainActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeListe
         store.prefs.registerOnSharedPreferenceChangeListener(this)
         refresh()
         // 앱을 열면 서비스가 막 다시 붙는 중일 수 있어 잠시 뒤 한 번 더 점검한다.
-        rateText.postDelayed({ if (!isFinishing) refresh() }, 1500)
+        window.decorView.postDelayed({ if (!isFinishing && !isDestroyed) refresh() }, 1500)
     }
 
     override fun onPause() {
@@ -134,52 +186,50 @@ class MainActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeListe
     override fun onSharedPreferenceChanged(p: SharedPreferences?, key: String?) = refresh()
 
     private fun refresh() {
-        val (st, ok) = when {
-            store.paused -> "⏸ 멈춤" to false
-            !Health.settingsOn(this) -> "⚠ 접근성 꺼짐" to false
-            !Health.connected() -> "⚠ 세기 멈춤" to false
-            !store.autoCount -> "⏸ 자동 꺼둠" to false
-            else -> "● 세는 중" to true
-        }
-        statePill.text = st
-        statePill.setTextColor(if (ok) Ui.GREEN else Ui.RED)
-        (statePill.background as? android.graphics.drawable.GradientDrawable)
-            ?.setColor(if (ok) 0xFFE8F5E9.toInt() else 0xFFFFEBEE.toInt())
+        val running = !store.paused && store.autoCount && Health.settingsOn(this) && Health.connected()
+        stateText.text = if (running) "● 세는 중" else "⏸ 멈춤"
+        styleChip(stateText, if (running) Ui.GREEN else Ui.GRAY,
+            if (running) R.color.positive_soft else R.color.neutral)
+        updatingSwitches = true
+        overlaySwitch.isChecked = store.overlayOn
+        autoSwitch.isChecked = store.autoCount
+        updatingSwitches = false
 
         val r = store.result()
         rateText.text = "${Store.pct(r.rate)}%"
-        rateText.setTextColor(when { r.rate >= 90 -> Ui.GREEN; r.rate >= 80 -> Ui.ORANGE; else -> Ui.RED })
-        rateBar.set(r.rate)
+        progress.update(r.rate, r.nextTarget?.toDouble())
+        acceptHint.text = r.acceptsToNextPercent?.let { "▲ 수락 ${it}건 더 → ${r.nextTarget}%" }.orEmpty()
+        rejectHint.text = r.rejectsToDropPercent?.let { "▼ 거절 ${it}건 → ${r.dropTarget}%" }.orEmpty()
+        acceptHint.visibility = if (acceptHint.text.isEmpty()) View.GONE else View.VISIBLE
+        rejectHint.visibility = if (rejectHint.text.isEmpty()) View.GONE else View.VISIBLE
+        val pt = PointRepo.latest(this)
+        pointText.text = if (pt == null) "포인트: 아직 못 읽음 (쿠팡 앱 '리워드 프로그램' 탭을 한 번 열어 주세요)" else {
+            val ch = PointRepo.todayChange(this)
+            "최근 포인트 ${TripRepo.won(pt.value)}P (" +
+                java.text.SimpleDateFormat("M/d HH:mm", java.util.Locale.KOREA).format(java.util.Date(pt.timeMs)) + ")" +
+                (ch?.let { "\n오늘 변화 " + (if (it >= 0) "+" else "") + TripRepo.won(it) + "P" } ?: "")
+        }
+        val (ta, tr) = store.todayCounts()
         val lw = store.lastWeekCounts
         val tw = store.thisWeekCounts()
+        weekText.text = "지난주 ${lw.accepted}/${lw.offered}건 · 이번주 ${tw.accepted}/${tw.offered}건 (수락/받은 콜)"
+        acceptedText.text = "${ta}건"
+        rejectedText.text = "${tr}건"
+        val allTrips = TripRepo.all(this)
+        val today = summarizeToday(allTrips)
+        todayText.text = "${today.orders}건 · ${TripRepo.won(today.fee)}원"
+        distanceText.text = "쿠팡 ${TripRepo.km(today.coupangKm)}km · 실제 ${TripRepo.km(today.realKm)}km" +
+            (if (today.open) " · 배달 중" else "")
+        val week = allTrips.filter { it.startMs >= store.weekStartMs() }
+        val cancelled = week.count { it.canceled }
+        cancelledText.text = "${cancelled}건"
         val seen = store.prefs.getString("coupang_seen", null)
-        weeksText.text = "지난주 ${lw.rateText()} · 이번주 ${tw.rateText()} (수락/받은 콜)" +
-            (seen?.let { "\n쿠팡 화면: $it" } ?: "")
-        val lines = mutableListOf<String>()
-        if (r.acceptsToNextPercent != null) lines += "▲ 수락 ${r.acceptsToNextPercent}건 더 → ${r.nextTarget}%"
-        if (r.rejectsToDropPercent != null) lines += "▼ 거절 ${r.rejectsToDropPercent}건 → ${r.dropTarget}%"
-        lines += "한 번 수락 ${signed(r.ifAccept)} · 거절 ${signed(r.ifReject)}"
-        detailText.text = lines.joinToString("\n")
-
-        val (ta, tr) = store.todayCounts()
-        statA.text = "${ta}건"; statR.text = "${tr}건"
-        val week = TripRepo.all(this).filter { it.startMs >= store.weekStartMs() }
-        statC.text = "${week.count { it.canceled }}건"
-
-        val today = TripRepo.all(this).filter { it.startMs >= TripRepo.startOfToday() }
-        val done = today.filter { !it.canceled }
-        val fee = done.sumOf { it.fee ?: 0 }
-        val units = TripRepo.units(today)
-        val rkm = units.sumOf { it.realKm }
-        earnText.text = "${done.size}건 · ${TripRepo.won(fee)}원"
-        val wr = CoreBridge.wonPerKm(units.filter { it.fee != null }.sumOf { it.fee!! }, rkm)
-        earnSub.text = "실제 ${TripRepo.km(rkm)}km" + (wr?.let { " · ${TripRepo.won(it)}원/km" } ?: "") +
-            (if (today.any { it.open }) " · 🚗 배달 중" else "")
-        val pt = PointRepo.latest(this)
-        pointText.text = if (pt == null) "포인트: 쿠팡 '리워드 프로그램' 탭을 한 번 열면 읽어요" else {
-            val ch = PointRepo.todayChange(this)
-            "포인트 ${TripRepo.won(pt.value)}P" + (ch?.let { " (오늘 " + (if (it >= 0) "+" else "") + TripRepo.won(it) + ")" } ?: "") + "  ›"
-        }
+        extraText.text = "한 번 수락하면 ${signed(r.ifAccept)}, 거절하면 ${signed(r.ifReject)}" +
+            (CoreBridge.wonPerKm(today.units.filter { it.fee != null }.sumOf { it.fee!! }, today.realKm)
+                ?.let { "\n실제 거리 기준 ${TripRepo.won(it)}원/km" } ?: "") +
+            (seen?.let { "\n쿠팡 화면: $it" } ?: "") + weekCancelLine(week.size, cancelled)
+        diagnosis.removeAllViews()
+        setup.addDiagnosis(diagnosis)
     }
 
     private fun signed(v: Double) = (if (v >= 0) "+" else "") + String.format(java.util.Locale.US, "%.2f", v) + "%p"
@@ -200,33 +250,71 @@ class MainActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeListe
     }
 
     /** 이번주 취소 건수와 완료율(참고): 취소는 수락률에 영향 없음, 완료율 = (주문 - 취소) / 주문. */
-    private fun weekCancelLine(): String {
-        val from = store.weekStartMs()
-        val week = TripRepo.all(this).filter { it.startMs >= from }
-        if (week.isEmpty()) return ""
-        val cx = week.count { it.canceled }
-        val done = com.lig7o.coupangrate.core.CancelDetector.completionRate(week.size, cx)
-        return "\n이번주 취소 ${cx}건 (수락률 영향 없음)" +
+    private fun weekCancelLine(orders: Int, cancelled: Int): String {
+        if (orders == 0) return ""
+        val done = com.lig7o.coupangrate.core.CancelDetector.completionRate(orders, cancelled)
+        return "\n이번주 취소 ${cancelled}건 (수락률 영향 없음)" +
             (done?.let { " · 완료율(참고) ${Store.pct(it)}%" } ?: "")
     }
 
-    private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_SHORT).show()
-}
-
-/** 수락률 막대: 회색 바탕에 지금 수락률만큼 색칠, 90% 자리에 눈금. */
-class RateBar(ctx: android.content.Context) : View(ctx) {
-    private var rate = 0.0
-    private val bg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Ui.LINE }
-    private val fg = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val mark = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Ui.INK }
-    fun set(r: Double) { rate = r; invalidate() }
-    override fun onDraw(c: Canvas) {
-        val h = height.toFloat(); val w = width.toFloat()
-        c.drawRoundRect(RectF(0f, 0f, w, h), h / 2, h / 2, bg)
-        fg.color = when { rate >= 90 -> Ui.GREEN; rate >= 80 -> Ui.ORANGE; else -> Ui.RED }
-        val fw = (w * rate / 100).toFloat().coerceIn(0f, w)
-        if (fw > 0) c.drawRoundRect(RectF(0f, 0f, fw.coerceAtLeast(h), h), h / 2, h / 2, fg)
-        val x = w * 0.9f
-        c.drawRect(x - 1.5f, 0f, x + 1.5f, h, mark)
+    private fun toggle(label: String, onChange: (Boolean) -> Unit) = Switch(this).apply {
+        text = label
+        Ui.type(this, R.dimen.type_body)
+        minHeight = Ui.size(context, R.dimen.touch_target)
+        val p = Ui.size(context, R.dimen.space_small)
+        setPadding(p, 0, p, 0)
+        switchPadding = p
+        setOnCheckedChangeListener { _, enabled -> if (!updatingSwitches) onChange(enabled) }
     }
+
+    private fun chip(ink: Int, fill: Int) = Ui.text(this, "", 14f, bold = true).apply {
+        val p = Ui.size(context, R.dimen.space_small)
+        val v = Ui.size(context, R.dimen.text_padding)
+        setPadding(p, v, p, v)
+        gravity = Gravity.CENTER
+        styleChip(this, ink, fill)
+    }
+
+    private fun styleChip(view: TextView, ink: Int, fill: Int) {
+        view.setTextColor(Ui.color(this, ink))
+        view.background = Ui.shape(this, fill, R.dimen.pill_radius)
+    }
+
+    private inner class RateProgress : View(this@MainActivity) {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private var rate = 0.0
+        private var goal: Double? = null
+
+        init {
+            importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+
+        fun update(rate: Double, goal: Double?) {
+            this.rate = rate.coerceIn(0.0, 100.0)
+            this.goal = goal
+            invalidate()
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val half = Ui.size(context, R.dimen.progress_track) / 2f
+            val middle = height / 2f
+            paint.color = Ui.color(context, R.color.neutral)
+            canvas.drawRoundRect(0f, middle - half, width.toFloat(), middle + half, half, half, paint)
+            paint.color = Ui.color(context, R.color.progress)
+            val end = (width * rate / 100).toFloat()
+            val start = if (layoutDirection == LAYOUT_DIRECTION_RTL) width - end else 0f
+            canvas.drawRoundRect(start, middle - half, start + end, middle + half, half, half, paint)
+            goal?.let {
+                paint.color = Ui.color(context, R.color.muted)
+                paint.strokeWidth = Ui.size(context, R.dimen.border).toFloat()
+                val marker = (width * it / 100).toFloat()
+                val x = (if (layoutDirection == LAYOUT_DIRECTION_RTL) width - marker else marker)
+                    .coerceIn(0.5f, (width - 0.5f).coerceAtLeast(0.5f))
+                canvas.drawLine(x, 0f, x, height.toFloat(), paint)
+            }
+        }
+    }
+
+    private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_SHORT).show()
 }

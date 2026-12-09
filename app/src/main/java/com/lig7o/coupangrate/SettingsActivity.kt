@@ -64,12 +64,12 @@ class SettingsActivity : Activity(), android.content.SharedPreferences.OnSharedP
 
         // 자동 세기 준비 (접근성·배터리·위치) — 예전 홈 화면에 있던 것
         setup = SetupSection(this, store)
-        stepsBox = Ui.whiteCard(this)
+        stepsBox = Ui.card(this)
         col.addView(stepsBox)
 
         // 화면 배우기
         col.addView(Ui.gap(this, 14f))
-        val learn = Ui.whiteCard(this)
+        val learn = Ui.card(this)
         learn.addView(Ui.text(this, "화면 배우기", 21f, bold = true))
         learn.addView(Ui.text(this,
             "켜 두고 쿠팡 앱으로 콜을 몇 번 받으면, 화면에 나온 글자와 누른 버튼 글자가 기록됩니다. " +
@@ -87,7 +87,7 @@ class SettingsActivity : Activity(), android.content.SharedPreferences.OnSharedP
         col.addView(learn)
 
         col.addView(Ui.gap(this, 14f))
-        val pkgCard = Ui.whiteCard(this)
+        val pkgCard = Ui.card(this)
         pkgCard.addView(Ui.text(this, "읽을 쿠팡 앱", 21f, bold = true))
         pkgText = Ui.text(this, "", 17f)
         pkgCard.addView(pkgText)
@@ -96,7 +96,7 @@ class SettingsActivity : Activity(), android.content.SharedPreferences.OnSharedP
         showPackage()
 
         col.addView(Ui.gap(this, 14f))
-        val kwCard = Ui.whiteCard(this)
+        val kwCard = Ui.card(this)
         kwCard.addView(Ui.text(this, "화면 글자 맞추기 (고급)", 21f, bold = true))
         val kw = android.widget.LinearLayout(this).apply {
             orientation = android.widget.LinearLayout.VERTICAL; visibility = android.view.View.GONE
@@ -249,7 +249,7 @@ class SettingsActivity : Activity(), android.content.SharedPreferences.OnSharedP
     }
 
     /** 보관 기간: 화면 배우기·진단 기록 줄을 자동으로 지운다 (배달 기록은 안 지움). */
-    private fun retentionCard() = Ui.whiteCard(this).apply {
+    private fun retentionCard() = Ui.card(this).apply {
         val ctx = this@SettingsActivity
         addView(Ui.text(ctx, "보관 기간 ${store.retentionDays}일", 21f, bold = true))
         addView(Ui.text(ctx,
@@ -277,7 +277,7 @@ class SettingsActivity : Activity(), android.content.SharedPreferences.OnSharedP
     }
 
     /** 쿠팡에서 온 하면 자동 시작 + 같이 켤 앱 */
-    private fun autoStartCard() = Ui.whiteCard(this).apply {
+    private fun autoStartCard() = Ui.card(this).apply {
         addView(Ui.text(this@SettingsActivity, "쿠팡 켜면 자동 시작", 21f, bold = true))
         addView(Ui.text(this@SettingsActivity,
             "[앱 종료]로 멈춰 있어도, 쿠팡에서 온(운행 시작)을 하면 저절로 다시 세고 떠 있는 표시가 나와요. " +
@@ -315,6 +315,7 @@ class SettingsActivity : Activity(), android.content.SharedPreferences.OnSharedP
             },
         ))
         addView(CheckBox(this@SettingsActivity).apply {
+            minimumHeight = Ui.size(context, R.dimen.touch_target)
             text = "쿠팡에서 오프를 누르면 자동으로 멈추기"; textSize = 17f
             isChecked = store.autoStopOnOff
             setOnCheckedChangeListener { _, c -> store.autoStopOnOff = c }
@@ -327,6 +328,7 @@ class SettingsActivity : Activity(), android.content.SharedPreferences.OnSharedP
         showLaunchApps()
         addView(Ui.button(this@SettingsActivity, "같이 켤 앱 고르기", Ui.BLUE, 18f) { pickLaunchApps() })
         addView(CheckBox(this@SettingsActivity).apply {
+            minimumHeight = Ui.size(context, R.dimen.touch_target)
             text = "다 켠 뒤 쿠팡 앱을 다시 앞으로"; textSize = 17f
             isChecked = store.returnToTarget
             setOnCheckedChangeListener { _, c -> store.returnToTarget = c }

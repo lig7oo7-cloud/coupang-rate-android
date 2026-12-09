@@ -14,15 +14,15 @@ class HourChart(ctx: Context) : View(ctx) {
     private var colors: Map<String, Int> = emptyMap()
 
     private val bar = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val grid = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Ui.LINE; strokeWidth = dp(1f) }
+    private val grid = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Ui.color(ctx, Ui.LINE); strokeWidth = dp(1f) }
     private val axis = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Ui.SUB; textSize = sp(11f); textAlign = Paint.Align.CENTER
+        color = Ui.color(ctx, Ui.SUB); textSize = sp(11f); textAlign = Paint.Align.CENTER
     }
     private val total = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Ui.INK; textSize = sp(12f); textAlign = Paint.Align.CENTER; isFakeBoldText = true
+        color = Ui.color(ctx, Ui.INK); textSize = sp(12f); textAlign = Paint.Align.CENTER; isFakeBoldText = true
     }
     private val empty = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Ui.SUB; textSize = sp(15f); textAlign = Paint.Align.CENTER
+        color = Ui.color(ctx, Ui.SUB); textSize = sp(15f); textAlign = Paint.Align.CENTER
     }
 
     fun set(d: District.Summary, c: Map<String, Int>) {
@@ -77,7 +77,7 @@ class HourChart(ctx: Context) : View(ctx) {
                 for (dist in d.districts) {
                     val v = m[dist] ?: continue
                     val bh = plotH * v / top
-                    bar.color = colors[dist] ?: Ui.SUB
+                    bar.color = colors[dist] ?: Ui.color(context, Ui.SUB)
                     r.set(cx - bw / 2, y - bh + dp(1f), cx + bw / 2, y)
                     c.drawRoundRect(r, dp(4f), dp(4f), bar)
                     y -= bh

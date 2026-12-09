@@ -61,16 +61,16 @@ class TripsActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeList
             pendingCameraName = it.getString("pendingCameraName")
         }
         val col = Ui.tabPage(this, Ui.Tab.TRIPS)
-        val csv = Ui.pill(this, "📤 CSV", Ui.GREEN, 0xFFE8F5E9.toInt()).apply {
+        val csv = Ui.pill(this, "📤 CSV", Ui.GREEN, R.color.positive_soft).apply {
             setOnClickListener {
                 val i = TripRepo.csvShareIntent(this@TripsActivity)
                 if (i == null) toast("아직 기록이 없어요") else startActivity(i)
             }
         }
-        val purge = Ui.pill(this, "🗑 정리", Ui.RED, 0xFFFFEBEE.toInt()).apply { setOnClickListener { purgeDialog() } }
+        val purge = Ui.pill(this, "🗑 정리", Ui.RED, R.color.negative_soft).apply { setOnClickListener { purgeDialog() } }
         col.addView(Ui.header(this, "배달 기록", csv, purge))
         totalBox = Ui.text(this, "", 17f, color = Ui.INK)
-        val totalCard = Ui.whiteCard(this)
+        val totalCard = Ui.card(this)
         totalCard.addView(Ui.text(this, "오늘", 14f, color = Ui.SUB).apply { setPadding(0, 0, 0, 0) })
         totalCard.addView(totalBox)
         col.addView(totalCard)
@@ -87,8 +87,8 @@ class TripsActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeList
             hint = "🔍 주소 · 주문번호 · 가게 · 메모로 찾기"
             textSize = 17f
             background = android.graphics.drawable.GradientDrawable().apply {
-                cornerRadius = Ui.dp(this@TripsActivity, 14f).toFloat(); setColor(android.graphics.Color.WHITE)
-                setStroke(Ui.dp(this@TripsActivity, 1f), Ui.LINE)
+                cornerRadius = Ui.dp(this@TripsActivity, 14f).toFloat(); setColor(Ui.color(this@TripsActivity, R.color.surface))
+                setStroke(Ui.size(this@TripsActivity, R.dimen.border), Ui.color(this@TripsActivity, Ui.LINE))
             }
             val p = Ui.dp(this@TripsActivity, 14f)
             setPadding(p, p, p, p)
@@ -122,22 +122,17 @@ class TripsActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeList
     private fun refresh() {
         drawChart()
         val all = TripRepo.all(this).sortedByDescending { it.startMs }
-        val today = all.filter { it.startMs >= TripRepo.startOfToday() }
-        // 취소된 주문은 금액 합계에서 빼고 따로 보여 준다.
-        val fee = today.filter { !it.canceled }.sumOf { it.fee ?: 0 }
-        val cxToday = today.filter { it.canceled }
-        // 묶음은 같은 길을 함께 달리므로 거리는 묶음마다 한 번만 센다.
-        val units = TripRepo.units(today)
-        val ckm = units.sumOf { it.coupangKm ?: 0.0 }
-        val rkm = units.sumOf { it.realKm }
+        val today = summarizeToday(all)
+        val cxToday = today.cancelled
+        val units = today.units
         // 평균 원/km 는 금액과 거리가 둘 다 있는 건만으로 계산한다.
         val withFeeC = units.filter { it.fee != null && (it.coupangKm ?: 0.0) > 0 }
         val withFeeR = units.filter { it.fee != null && it.realKm > 0 }
         val avgC = CoreBridge.wonPerKm(withFeeC.sumOf { it.fee!! }, withFeeC.sumOf { it.coupangKm!! })
         val avgR = CoreBridge.wonPerKm(withFeeR.sumOf { it.fee!! }, withFeeR.sumOf { it.realKm })
-        totalBox.text = "${today.size - cxToday.size}건 · ${TripRepo.won(fee)}원\n" +
+        totalBox.text = "${today.orders}건 · ${TripRepo.won(today.fee)}원\n" +
             (if (cxToday.isNotEmpty()) "취소 ${cxToday.size}건 (금액 ${TripRepo.won(cxToday.sumOf { it.fee ?: 0 })}원 빠짐)\n" else "") +
-            "쿠팡 거리 ${TripRepo.km(ckm)}km · 실제 ${TripRepo.km(rkm)}km\n" +
+            "쿠팡 거리 ${TripRepo.km(today.coupangKm)}km · 실제 ${TripRepo.km(today.realKm)}km\n" +
             "평균 원/km: 쿠팡 ${avgC?.let { TripRepo.won(it) } ?: "-"} · 실제 ${avgR?.let { TripRepo.won(it) } ?: "-"}"
 
         listBox.removeAllViews()
@@ -176,7 +171,7 @@ class TripsActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeList
 
     /** 묶음 머리 카드: 합계 금액·쿠팡 거리·실제 거리(같이 달린 길은 한 번만)·원/km. */
     private fun bundleCard(g: List<Trip>): LinearLayout {
-        val card = Ui.whiteCard(this, 0xFFE8F1FD.toInt())
+        val card = Ui.card(this)
         val u = TripRepo.units(g).first()
         val open = g.any { it.open }
         card.addView(Ui.text(this, "📦 묶음 ${g.first().bundleSize ?: g.size}건" + (if (open) "  🚗 진행 중" else ""),
@@ -197,12 +192,12 @@ class TripsActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeList
     }
 
     private fun tripCard(t: Trip): LinearLayout {
-        val card = Ui.whiteCard(this, if (t.open) 0xFFFFF8E1.toInt() else android.graphics.Color.WHITE)
+        val card = Ui.card(this)
         val time = hmFmt.format(Date(t.startMs)) +
             (t.endMs?.let { " ~ " + hmFmt.format(Date(it)) } ?: "  🚗 진행 중")
         card.addView(Ui.text(this, time, 20f, bold = true))
         if (t.canceled) {
-            (card.background as? android.graphics.drawable.GradientDrawable)?.setColor(0xFFFFEBEE.toInt())
+            (card.background as? android.graphics.drawable.GradientDrawable)?.setColor(Ui.color(this, R.color.negative_soft))
             card.addView(Ui.text(this, "❌ 취소 · ${t.cancelReason ?: "이유 모름"}" +
                 (t.cancelMs?.let { " · " + hmFmt.format(Date(it)) } ?: "") + "  (수락률 영향 없음, 금액 합계에서 뺌)",
                 17f, bold = true, color = Ui.RED))
@@ -249,7 +244,7 @@ class TripsActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeList
 
     /** 카드 아래: 메모 글, 사진 작은 그림들, [📝 메모] [📷 사진] 버튼. */
     private fun addNoteViews(card: LinearLayout, t: Trip) {
-        t.memo?.let { card.addView(Ui.text(this, "📝 $it", 19f, bold = true, color = 0xFF6A1B9A.toInt())) }
+        t.memo?.let { card.addView(Ui.text(this, "📝 $it", 19f, bold = true, color = Ui.BLUE)) }
         if (t.photos.isNotEmpty()) {
             val strip = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             val size = Ui.dp(this, 96f)
@@ -269,7 +264,7 @@ class TripsActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeList
         }
         card.addView(Ui.gap(this, 6f))
         card.addView(Ui.row(this,
-            Ui.button(this, if (t.memo == null) "📝 메모" else "📝 메모 고치기", 0xFF6A1B9A.toInt(), 17f) { memoDialog(t) },
+            Ui.button(this, if (t.memo == null) "📝 메모" else "📝 메모 고치기", Ui.BLUE, 17f) { memoDialog(t) },
             Ui.button(this, "📷 사진 넣기", Ui.BLUE, 17f) { photoSourceDialog(t) },
         ))
     }
@@ -447,14 +442,14 @@ class TripsActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeList
     )
 
     private fun chartCard(): LinearLayout {
-        val card = Ui.whiteCard(this)
+        val card = Ui.card(this)
         card.addView(Ui.text(this, "시간대별 활동 지역", 19f, bold = true, color = Ui.INK).apply { setPadding(0, 0, 0, 0) })
         chartSub = Ui.text(this, "", 13f, color = Ui.SUB)
         card.addView(chartSub)
         val seg = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             background = android.graphics.drawable.GradientDrawable().apply {
-                cornerRadius = Ui.dp(this@TripsActivity, 12f).toFloat(); setColor(0xFFF1F3F6.toInt())
+                cornerRadius = Ui.dp(this@TripsActivity, 12f).toFloat(); setColor(Ui.color(this@TripsActivity, R.color.neutral))
             }
             val p = Ui.dp(this@TripsActivity, 3f); setPadding(p, p, p, p)
         }
@@ -480,10 +475,10 @@ class TripsActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeList
         if (!::chart.isInitialized) return
         for ((pd, b) in periodBtns) {
             val on = pd == period
-            b.setTextColor(if (on) Ui.INK else Ui.SUB)
+            b.setTextColor(Ui.color(this, if (on) Ui.INK else Ui.SUB))
             b.setTypeface(null, if (on) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
             b.background = if (on) android.graphics.drawable.GradientDrawable().apply {
-                cornerRadius = Ui.dp(this@TripsActivity, 10f).toFloat(); setColor(android.graphics.Color.WHITE)
+                cornerRadius = Ui.dp(this@TripsActivity, 10f).toFloat(); setColor(Ui.color(this@TripsActivity, R.color.surface))
             } else null
             b.elevation = if (on) Ui.dp(this, 1f).toFloat() else 0f
         }
@@ -528,7 +523,7 @@ class TripsActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeList
             }
             row.addView(android.view.View(this).apply {
                 background = android.graphics.drawable.GradientDrawable().apply {
-                    cornerRadius = Ui.dp(this@TripsActivity, 4f).toFloat(); setColor(colors[d] ?: Ui.SUB)
+                    cornerRadius = Ui.dp(this@TripsActivity, 4f).toFloat(); setColor(colors[d] ?: Ui.color(this@TripsActivity, Ui.SUB))
                 }
             }, LinearLayout.LayoutParams(Ui.dp(this, 14f), Ui.dp(this, 14f)).apply { marginEnd = Ui.dp(this@TripsActivity, 10f) })
             row.addView(Ui.text(this, d, 16f, bold = true, color = Ui.INK).apply { setPadding(0, 0, 0, 0) },
@@ -630,4 +625,21 @@ class TripsActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeList
     }
 
     private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_SHORT).show()
+}
+
+internal fun summarizeToday(all: List<Trip>): TodayDeliveries {
+    val today = all.filter { it.startMs >= TripRepo.startOfToday() }
+    val (cancelled, counted) = today.partition { it.canceled }
+    return TodayDeliveries(counted.size, counted.sumOf { it.fee ?: 0 }, cancelled, TripRepo.units(today), today.any { it.open })
+}
+
+internal data class TodayDeliveries(
+    val orders: Int,
+    val fee: Int,
+    val cancelled: List<Trip>,
+    val units: List<TripRepo.Leg>,
+    val open: Boolean,
+) {
+    val coupangKm get() = units.sumOf { it.coupangKm ?: 0.0 }
+    val realKm get() = units.sumOf { it.realKm }
 }
