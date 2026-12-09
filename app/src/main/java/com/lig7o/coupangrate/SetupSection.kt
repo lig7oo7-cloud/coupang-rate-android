@@ -159,9 +159,4 @@ class SetupSection(private val act: Activity, private val store: Store) {
         act.requestPermissions(list.toTypedArray(), 1)
     }
 
-    override fun onRequestPermissionsResult(code: Int, perms: Array<out String>, results: IntArray) {
-        super.onRequestPermissionsResult(code, perms, results)
-        refresh()
-    }
-
 }
